@@ -3,6 +3,7 @@ One CronJob per probe. Each tick runs `perfpulse <function>` once: one run, one 
 Forbid keeps one writer per series, so Prometheus never sees out-of-order samples.
 A probe with `session` runs its function in a CANFAR headless session instead; the CronJob
 launches it through the canfar client, waits, reads the values from its log and pushes.
+A `workload` probe runs in the session namespace: Kueue-admitted, on session nodes, with /arc.
 */ -}}
 {{- $installation := required "installation is required: the Skaha release name, e.g. canfar-skaha-prod" .Values.installation -}}
 {{- $grace := 20 -}}
@@ -18,6 +19,15 @@ launches it through the canfar client, waits, reads the values from its log and 
 {{- $function := required (printf "probes.%s.function is required" $key) $probe.function }}
 {{- $schedule := required (printf "probes.%s.schedule is required" $key) $probe.schedule }}
 {{- $timeout := int ($probe.timeout | default 300) }}
+{{- $workload := $probe.workload | default false }}
+{{- $w := $.Values.workload }}
+{{- if $workload }}
+{{- $_ := required (printf "probes.%s: workload.namespace is required for workload probes" $key) $w.namespace }}
+{{- $_ := required (printf "probes.%s: workload.queue is required for workload probes" $key) $w.queue }}
+{{- if hasKey $probe "session" }}
+{{- fail (printf "probes.%s: set session or workload, not both" $key) }}
+{{- end }}
+{{- end }}
 {{- $image := merge (deepCopy ($probe.image | default dict)) $.Values.image }}
 {{- $env := merge (deepCopy ($probe.env | default dict)) ($.Values.env | default dict) }}
 {{- $labels := dict "app.kubernetes.io/name" "perfpulse" "app.kubernetes.io/instance" $.Release.Name "app.kubernetes.io/managed-by" $.Release.Service "perfpulse.opencadc.org/probe" $key }}
@@ -26,7 +36,7 @@ apiVersion: batch/v1
 kind: CronJob
 metadata:
   name: {{ $name }}
-  namespace: {{ $.Release.Namespace }}
+  namespace: {{ ternary $w.namespace $.Release.Namespace $workload }}
   labels:
     {{- toYaml $labels | nindent 4 }}
 spec:
@@ -39,6 +49,9 @@ spec:
     metadata:
       labels:
         {{- toYaml $labels | nindent 8 }}
+        {{- if $workload }}
+        kueue.x-k8s.io/queue-name: {{ $w.queue }}
+        {{- end }}
     spec:
       backoffLimit: 0
       activeDeadlineSeconds: {{ add $timeout 90 }}
@@ -54,10 +67,14 @@ spec:
           terminationGracePeriodSeconds: {{ add $grace $.Values.otlp.timeoutSeconds 15 }}
           securityContext:
             runAsNonRoot: true
-            runAsUser: 65532
-            runAsGroup: 65532
+            runAsUser: {{ ternary $w.runAsUser 65532 $workload }}
+            runAsGroup: {{ ternary $w.runAsUser 65532 $workload }}
             seccompProfile:
               type: RuntimeDefault
+          {{- if and $workload $w.affinity }}
+          affinity:
+            {{- toYaml $w.affinity | nindent 12 }}
+          {{- end }}
           containers:
             - name: probe
               image: "{{ $image.repository }}:{{ $image.tag }}"
@@ -87,13 +104,20 @@ spec:
                 {{- range $k, $v := $env }}
                 - {name: {{ $k }}, value: {{ $v | toString | quote }}}
                 {{- end }}
-              {{- with $.Values.authSecret }}
+                {{- if not $workload }}
+                {{- with $.Values.loginSecret }}
+                {{- range $name, $key := dict "PERFPULSE_USERNAME" "username" "PERFPULSE_PASSWORD" "password" "CANFAR_REGISTRY__USERNAME" "username" "CANFAR_REGISTRY__SECRET" "password" }}
+                - {name: {{ $name }}, valueFrom: {secretKeyRef: {name: {{ $.Values.loginSecret }}, key: {{ $key }}}}}
+                {{- end }}
+                {{- end }}
+                {{- end }}
+              {{- if and $.Values.authSecret (not $workload) }}
               envFrom:
                 - secretRef:
-                    name: {{ . }}
+                    name: {{ $.Values.authSecret }}
               {{- end }}
               resources:
-                {{- toYaml ($probe.resources | default $.Values.resources) | nindent 16 }}
+                {{- toYaml ($probe.resources | default (ternary $w.resources $.Values.resources $workload)) | nindent 16 }}
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -102,8 +126,16 @@ spec:
               volumeMounts:
                 - {name: scratch, mountPath: /scratch}
                 - {name: tmp, mountPath: /tmp}
+                {{- if and $workload $w.arcClaim }}
+                - {name: arc, mountPath: /arc, subPath: {{ $w.arcSubPath | quote }}}
+                {{- end }}
           volumes:
             - {name: scratch, emptyDir: {}}
             - {name: tmp, emptyDir: {}}
+            {{- if and $workload $w.arcClaim }}
+            - name: arc
+              persistentVolumeClaim:
+                claimName: {{ $w.arcClaim }}
+            {{- end }}
 {{- end }}
 {{- end }}
