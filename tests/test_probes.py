@@ -9,7 +9,8 @@ import pytest
 
 import perfpulse
 import perfpulse.probes
-from perfpulse.probes import node, skaha, storage
+from perfpulse import sessions
+from perfpulse.probes import node, skaha, storage, swarp
 
 
 class FakeSkaha:
@@ -21,6 +22,8 @@ class FakeSkaha:
         self.statuses = list(statuses)
         self.create_status = create_status
         self.url_codes = list(url_codes)
+        self.logs = ""
+        self.poll_errors = 0
         outer = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -33,15 +36,24 @@ class FakeSkaha:
 
             def _record(self):
                 parsed = urllib.parse.urlparse(self.path)
-                query = dict(urllib.parse.parse_qsl(parsed.query))
+                pairs = urllib.parse.parse_qsl(parsed.query)
+                query = {k: v for k, v in pairs if k != "env"}
+                if env := [v for k, v in pairs if k == "env"]:
+                    query["env"] = env
                 outer.requests.append((self.command, parsed.path, query, dict(self.headers)))
                 return parsed.path, query
 
             def do_GET(self):
-                path, _ = self._record()
-                if path == "/skaha/v1/session":
+                path, query = self._record()
+                if query.get("view") == "logs":
+                    self._send(200, outer.logs.encode())
+                elif path == "/skaha/v1/session":
                     self._send(200, json.dumps(list(outer.sessions.values())).encode())
                 elif path.startswith("/skaha/v1/session/"):
+                    if outer.poll_errors:
+                        outer.poll_errors -= 1
+                        self._send(502)
+                        return
                     session = outer.sessions.get(path.rsplit("/", 1)[1])
                     if session is None:
                         self._send(404)
@@ -86,11 +98,12 @@ class FakeSkaha:
 def fake(monkeypatch):
     def start(**kwargs):
         server = FakeSkaha(**kwargs)
-        monkeypatch.setenv("SKAHA_URL", f"{server.base}/skaha/v1")
+        monkeypatch.setenv("CANFAR_URL", f"{server.base}/skaha/v1")
         monkeypatch.setenv("CANFAR_TOKEN", "t0ken")
         monkeypatch.setenv("SESSION_IMAGE", "images.canfar.net/skaha/terminal:1.1")
         monkeypatch.setenv("PERFPULSE_PROBE", "spawn-headless")
         monkeypatch.setattr(skaha, "_POLL_SECONDS", 0.01)
+        monkeypatch.setattr(sessions, "_POLL_SECONDS", 0.01)
         servers.append(server)
         return server
 
@@ -110,6 +123,7 @@ def test_headless_spawn_follows_the_contract_and_deletes(fake):
     assert set(values) == {"create_seconds", "running_seconds", "ready_seconds", "swept_sessions"}
     assert values["swept_sessions"] == 0 and values["ready_seconds"] == values["running_seconds"]
     [(_, path, query, headers)] = _calls(server, "POST")
+    query.pop("env", None)  # the client adds REPLICA_* on its own
     assert path == "/skaha/v1/session"
     assert query == {
         "name": "perfpulse-spawn-headless",
@@ -121,8 +135,6 @@ def test_headless_spawn_follows_the_contract_and_deletes(fake):
         "args": "600",
     }
     assert headers["Authorization"] == "Bearer t0ken"
-    assert headers["X-Skaha-Authentication-Type"] == "RUNTIME-TOKEN"
-    assert headers["Content-Type"] == "application/x-www-form-urlencoded"
     assert server.sessions == {}
 
 
@@ -147,14 +159,14 @@ def test_sweep_deletes_a_leftover_with_the_same_name(fake):
 
 def test_failed_session_raises_and_is_still_deleted(fake):
     server = fake(statuses=("Pending", "Failed"))
-    with pytest.raises(skaha.SessionFailed, match="Failed"):
+    with pytest.raises(sessions.SessionFailed, match="Failed"):
         skaha.spawn_session()
     assert server.sessions == {}
 
 
-def test_rejected_create_raises_with_skaha_body(fake):
+def test_rejected_create_raises(fake):
     fake(create_status=404)
-    with pytest.raises(skaha.SessionFailed, match="HTTP 404: registry lookup failed"):
+    with pytest.raises(sessions.SessionFailed, match="HTTP 404: registry lookup failed"):
         skaha.spawn_session()
 
 
@@ -164,6 +176,61 @@ def test_deadline_still_deletes_the_session(fake):
     assert outcome.reason == "timeout"
     assert server.sessions == {}
     assert _calls(server, "DELETE")
+
+
+# session mode
+
+
+def test_in_session_runs_the_probe_in_a_session_and_reads_its_log(fake, monkeypatch):
+    server = fake(statuses=("Pending", "Running", "Completed"))
+    server.logs = "cpu_benchmark_sha256_bytes_per_second 5.0\nperfpulse_probe_success 1.0\n"
+    monkeypatch.setenv("PERFPULSE_PROBE", "cpu")
+    monkeypatch.setenv("PERFPULSE_SESSION_IMAGE", "images.canfar.net/platform/perfpulse:1")
+    monkeypatch.setenv("PERFPULSE_SESSION_CORES", "2")
+    monkeypatch.setenv("PERFPULSE_TIMEOUT", "900")
+    monkeypatch.setenv("PERFPULSE_SESSION_ENV", '{"CPU_BENCHMARK_BYTES": "9"}')
+    values = sessions.in_session(node.cpu_benchmark, "perfpulse.probes.node:cpu_benchmark")()
+    assert values["sha256_bytes_per_second"] == 5.0 and values["swept_sessions"] == 0
+    assert values["session_seconds"] >= values["session_start_seconds"] > 0
+    [(_, _, query, _)] = _calls(server, "POST")
+    assert query["name"] == "perfpulse-cpu" and query["cores"] == "2"
+    assert (query["cmd"], query["args"]) == (
+        "perfpulse",
+        "perfpulse.probes.node:cpu_benchmark --dry-run",
+    )
+    assert {
+        "PERFPULSE_PROBE=cpu",
+        "PERFPULSE_TIMEOUT=900",
+        "PERFPULSE_SESSION_CORES=2",
+        "CPU_BENCHMARK_BYTES=9",
+    } <= set(query["env"])
+    assert server.sessions == {}
+
+
+def test_in_session_failure_carries_the_log_tail(fake, monkeypatch):
+    server = fake(statuses=("Pending", "Failed"))
+    server.logs = 'perfpulse_probe_success 0.0\n{"detail": "KeyError: SWARP_DATA"}\n'
+    monkeypatch.setenv("PERFPULSE_SESSION_IMAGE", "images.canfar.net/platform/perfpulse:1")
+    run = sessions.in_session(swarp.swarp_coadd, "perfpulse.probes.swarp:swarp_coadd")
+    with pytest.raises(sessions.SessionFailed, match="ended Failed: .*SWARP_DATA"):
+        run()
+    assert server.sessions == {}
+
+
+def test_in_session_without_a_success_line_fails(fake, monkeypatch):
+    server = fake(statuses=("Pending", "Completed"))
+    server.logs = ""
+    monkeypatch.setenv("PERFPULSE_SESSION_IMAGE", "images.canfar.net/platform/perfpulse:1")
+    run = sessions.in_session(node.cpu_benchmark, "perfpulse.probes.node:cpu_benchmark")
+    with pytest.raises(sessions.SessionFailed, match="ended Completed"):
+        run()
+
+
+def test_a_failed_poll_is_retried(fake):
+    server = fake(statuses=("Pending", "Running"))
+    server.poll_errors = 2
+    skaha.spawn_session()
+    assert server.sessions == {}
 
 
 # storage
@@ -239,7 +306,7 @@ def _builtin_probes():
 def test_no_probe_name_is_a_prefix_of_another():
     """`arc` + `copy_seconds` and `arc_copy` + `seconds` would both write `arc_copy_seconds`."""
     names = sorted(_builtin_probes())
-    assert len(names) == len(set(names)) == 6
+    assert len(names) == len(set(names)) == 7
     for a in names:
         for b in names:
             assert a == b or not b.startswith(f"{a}_"), (a, b)

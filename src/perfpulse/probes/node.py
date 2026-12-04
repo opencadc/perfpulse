@@ -1,4 +1,4 @@
-"""How does each node perform? Run with ``nodes: N`` so every pod lands on a different node.
+"""How fast are a session's CPU and scratch disk? Run them as session probes.
 
 Inputs (environment):
     CPU_BENCHMARK_BYTES: Bytes to hash; default 2**30.

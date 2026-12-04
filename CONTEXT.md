@@ -26,12 +26,11 @@ release name (`canfar-skaha-prod`). It becomes `service.namespace`, so every ser
 `job="<installation>/perfpulse"`.
 _Avoid_: environment, cluster (all four share the keel-prod cluster)
 
-**Workload probe**:
-A probe that runs in the installation's session namespace through Kueue with /arc mounted, so it
-sees storage the way a session does.
-
-**Node probe**:
-A probe run on N nodes at once, one pod per node, each series labelled `node`.
+**Session probe**:
+A probe whose function runs inside a CANFAR headless session, launched through the `canfar`
+client, so it sees Skaha, Kueue, /arc and /scratch the way a user's job does. The session
+prints its values to its log; the CronJob reads them back and pushes.
+_Avoid_: workload probe, worker pod
 
 ## Invariants
 
