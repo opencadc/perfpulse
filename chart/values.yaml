@@ -10,14 +10,15 @@ image:
   tag: "0.1.24" # x-release-please-version
   pullPolicy: IfNotPresent
 
-# -- Image session probes run in. Skaha launches only images.canfar.net images; that host
-# serves the same Harbor as images.opencadc.org.
+# -- Image session probes run in. Skaha launches only images.canfar.net images, a separate
+# Harbor from images.opencadc.org, so each release is copied there. Launched as a private image
+# with the loginSecret credential; the probe account needs pull access to the project.
 sessionImage:
-  repository: images.canfar.net/platform/perfpulse
+  repository: images.canfar.net/ephemeral/perfpulse
   tag: "0.1.24" # x-release-please-version
   # -- Send a registry credential with the launch, for an image Skaha doesn't know or a private
   # Harbor project. authSecret must then hold CANFAR_REGISTRY__USERNAME and CANFAR_REGISTRY__SECRET.
-  private: false
+  private: true
 
 otlp:
   # -- Prometheus native OTLP receiver base; the exporter appends /v1/metrics.

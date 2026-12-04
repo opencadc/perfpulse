@@ -36,7 +36,8 @@ account's 3 sessions, and makes every check depend on Harbor pull access for tha
   on every run. A failure there is a measurement, not a probe bug.
 - The chart again carries the session namespace, LocalQueue, node affinity and /arc claim, for
   workload probes. Per-node benchmarks stay gone: one Job lands where Kueue puts it.
-- Session images must come from `images.canfar.net` (Skaha answers HTTP 400 otherwise), and the
-  probe account needs pull access to the image's Harbor project.
+- Session images must come from `images.canfar.net` (Skaha answers HTTP 400 otherwise). The
+  chart deploys from `images.opencadc.org`, a separate Harbor; the session image is a copy in the
+  private `images.canfar.net/ephemeral` project, launched with the probe account's credential.
 - The client's `SessionRequestError` message names only the exception type. perfpulse
   re-raises it with Skaha's status and body so a refused create says why.

@@ -115,7 +115,7 @@ STARTED = "session_launch_start_seconds 12.5\nperfpulse_probe_success 1.0\n"
 
 def _launch(server, monkeypatch, statuses=None):
     server.logs = STARTED if server.logs == "" else server.logs
-    monkeypatch.setenv("PERFPULSE_SESSION_IMAGE", "images.canfar.net/platform/perfpulse:1")
+    monkeypatch.setenv("PERFPULSE_SESSION_IMAGE", "images.opencadc.org/platform/perfpulse:1")
     return sessions.in_session(skaha.session_launch, LAUNCH)
 
 
@@ -131,7 +131,7 @@ def test_session_launch_times_create_start_and_done_and_deletes(fake, monkeypatc
     assert path == "/skaha/v1/session"
     assert query == {
         "name": "perfpulse-spawn-headless",
-        "image": "images.canfar.net/platform/perfpulse:1",
+        "image": "images.opencadc.org/platform/perfpulse:1",
         "type": "headless",
         "cores": "1",
         "ram": "1",
@@ -194,7 +194,7 @@ def test_in_session_passes_the_probe_env_and_reads_its_values(fake, monkeypatch)
     server = fake(statuses=("Pending", "Running", "Completed"))
     server.logs = "cpu_benchmark_sha256_bytes_per_second 5.0\nperfpulse_probe_success 1.0\n"
     monkeypatch.setenv("PERFPULSE_PROBE", "cpu")
-    monkeypatch.setenv("PERFPULSE_SESSION_IMAGE", "images.canfar.net/platform/perfpulse:1")
+    monkeypatch.setenv("PERFPULSE_SESSION_IMAGE", "images.opencadc.org/platform/perfpulse:1")
     monkeypatch.setenv("PERFPULSE_SESSION_CORES", "2")
     monkeypatch.setenv("PERFPULSE_TIMEOUT", "900")
     monkeypatch.setenv("PERFPULSE_SESSION_ENV", '{"CPU_BENCHMARK_BYTES": "9"}')

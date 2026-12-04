@@ -105,11 +105,11 @@ def test_session_probe_launches_through_the_cronjob(tmp_path):
     container = pod(cronjob)["containers"][0]
     assert container["envFrom"] == [{"secretRef": {"name": "perfpulse-auth"}}]
     values = env(cronjob)
-    assert values["PERFPULSE_SESSION_IMAGE"].startswith("images.canfar.net/platform/perfpulse:")
+    assert values["PERFPULSE_SESSION_IMAGE"].startswith("images.canfar.net/ephemeral/perfpulse:")
     assert (values["PERFPULSE_SESSION_CORES"], values["PERFPULSE_SESSION_RAM"]) == ("2", "4")
     assert json.loads(values["PERFPULSE_SESSION_ENV"]) == {"SOME": "value"}
     assert env(render(tmp_path)["pp-cpu"])["PERFPULSE_SESSION_CORES"] == "1"
-    assert "PERFPULSE_SESSION_PRIVATE" not in values
+    assert values["PERFPULSE_SESSION_PRIVATE"] == "1"
 
 
 def test_login_secret_feeds_the_login_and_the_registry_credential(tmp_path):
@@ -127,9 +127,9 @@ def test_login_secret_feeds_the_login_and_the_registry_credential(tmp_path):
     }
 
 
-def test_private_session_image_sends_the_registry_credential(tmp_path):
-    cronjob = render(tmp_path, VALUES + "sessionImage: {private: true}\n")["pp-launch"]
-    assert env(cronjob)["PERFPULSE_SESSION_PRIVATE"] == "1"
+def test_public_session_image_sends_no_registry_credential(tmp_path):
+    cronjob = render(tmp_path, VALUES + "sessionImage: {private: false}\n")["pp-launch"]
+    assert "PERFPULSE_SESSION_PRIVATE" not in env(cronjob)
 
 
 def test_workload_probe_runs_in_the_session_namespace_through_kueue(tmp_path):
