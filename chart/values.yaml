@@ -10,39 +10,58 @@ image:
   tag: "0.1.24" # x-release-please-version
   pullPolicy: IfNotPresent
 
+# -- Image session probes run in. Skaha launches only images.canfar.net images, a separate
+# Harbor from images.opencadc.org, so each release is copied there. Launched as a private image
+# with the loginSecret credential; the probe account needs pull access to the project.
+sessionImage:
+  repository: images.canfar.net/ephemeral/perfpulse
+  tag: "0.1.24" # x-release-please-version
+  # -- Send a registry credential with the launch, for an image Skaha doesn't know or a private
+  # Harbor project. authSecret must then hold CANFAR_REGISTRY__USERNAME and CANFAR_REGISTRY__SECRET.
+  private: true
+
 otlp:
   # -- Prometheus native OTLP receiver base; the exporter appends /v1/metrics.
   endpoint: http://prometheus-operated.monitoring.svc:9090/api/v1/otlp
   # -- Seconds the exporter retries a push. Counted into terminationGracePeriodSeconds.
   timeoutSeconds: 10
 
-# -- Secret in the release namespace whose keys become environment variables of every probe
-# that is not a workload probe (holds CANFAR_TOKEN). Empty: none.
+# -- Secret in the release namespace whose keys become environment variables of every probe:
+# CANFAR_TOKEN, the probe account's bearer token, and the registry credential when
+# sessionImage.private is true. Empty: none.
 authSecret: ""
 
-# -- Environment for every probe. Environment variables are a probe's only input.
+# -- Secret in the release namespace with the probe account's CADC `username` and `password`.
+# Each run trades them for a token at ac/login (unless authSecret sets CANFAR_TOKEN), and they
+# are also the registry credential for a private sessionImage. Empty: none.
+loginSecret: ""
+
+# -- Environment for every probe. Environment variables are a probe's only input. Set
+# CANFAR_URL to the installation's Skaha API, e.g. https://ws-uv.canfar.net/skaha/v1. Never
+# put secrets here or in a probe's env: a session probe's env travels in Skaha's request URL.
 env: {}
 
-# -- Container resources of probes that are not workload probes.
+# -- Container resources of the CronJob pods. A session probe's pod only waits on the session.
 resources:
   requests: {cpu: 50m, memory: 128Mi}
   limits: {memory: 512Mi}
 
 # Where `workload: true` probes run: the installation's session namespace, admitted by Kueue
-# like a user's job, on the session node pool, with /arc mounted the way sessions mount it.
+# like a user's job, on the session nodes, with /arc mounted the way sessions mount it. They
+# skip Skaha and get no authSecret or loginSecret (those live in the release namespace).
 workload:
   # -- Session namespace, e.g. canfar-workloads. Required when any probe sets workload.
   namespace: ""
-  # -- Kueue LocalQueue, e.g. cadc-default or src-default. Required with namespace: Kueue
-  # does not manage Jobs without the label there (manageJobsWithoutQueueName is false).
+  # -- Kueue LocalQueue, e.g. cadc-default. Required with namespace: Kueue does not manage
+  # Jobs without the label there (manageJobsWithoutQueueName is false).
   queue: ""
   # -- PersistentVolumeClaim of /arc in that namespace (Skaha's sessions.userStorage claim).
   arcClaim: ""
   # -- subPath of the claim mounted at /arc, as sessions mount it.
   arcSubPath: cavern
-  # -- Session node pool, e.g. {skaha.opencadc.org/node-pool: cadc}.
-  nodeSelector: {}
-  # -- Non-root uid that may write the probe directory on /arc.
+  # -- Pod affinity, e.g. the session pods' node affinity (no service or GPU nodes).
+  affinity: {}
+  # -- Non-root uid and gid that may write the probe directory on /arc.
   runAsUser: 65532
   # -- Workload probe resources: real requests, so Kueue quota accounts for them.
   resources:
@@ -53,26 +72,32 @@ workload:
 # the `instance` label. Remove an inherited probe with `<key>: null`.
 #   function  (required) "<module>:<function>" of a @perfpulse function
 #   schedule  (required) cron; one run at a time (concurrencyPolicy: Forbid)
-#   timeout   seconds before the probe is stopped and reported failed (default 300)
-#   env       merged over the release-wide env
-#   workload  run in workload.namespace (Kueue, node pool, /arc, no authSecret)
-#   nodes     run this many pods at once, one per node, each labelled node=<node name>
+#   timeout   seconds before the probe is stopped and reported failed (default 300); for a
+#             session or workload probe it covers the queue wait and the image pull too
+#   env       merged over the release-wide env; a session probe's session gets only this one
+#   session   run the function in a CANFAR headless session through Skaha, as a user's job
+#             runs: {cores: 1, ram: 1 (GiB), image: {repository, tag, private}}; image
+#             defaults to sessionImage, and must be set when the probe sets image
+#   workload  true: run in workload.namespace (Kueue, session nodes, /arc), not through Skaha
 #   image     {repository, tag} override, for probes built FROM perfpulse elsewhere
 #   resources override
 probes: {}
 # Example:
-#   spawn-notebook:
-#     function: perfpulse.probes.skaha:spawn_session
-#     schedule: "*/10 * * * *"
+#   session-launch:
+#     function: perfpulse.probes.skaha:session_launch
+#     schedule: "*/15 * * * *"
 #     timeout: 900
-#     env: {SESSION_TYPE: notebook, SESSION_IMAGE: images.canfar.net/skaha/jupyter:<tag>}
+#     session: {cores: 1, ram: 1}
 #   arc-copy:
 #     function: perfpulse.probes.storage:arc_scratch_copy
-#     schedule: "17 * * * *"
+#     schedule: "7,37 * * * *"
+#     timeout: 1200
 #     workload: true
-#     env: {ARC_DIR: /arc/projects/perfpulse}
-#   disk-bench:
-#     function: perfpulse.probes.node:disk_benchmark
-#     schedule: "0 3 * * *"
+#     env: {ARC_DIR: /arc/home/<probe user>/perfpulse}
+#   swarp:
+#     function: perfpulse.probes.swarp:swarp_coadd
+#     schedule: "0 */6 * * *"
+#     timeout: 3600
 #     workload: true
-#     nodes: 12
+#     resources: {requests: {cpu: "8", memory: 16Gi}, limits: {memory: 16Gi}}
+#     env: {SWARP_DATA: /arc/home/<probe user>/perfpulse/swarp, SWARP_THREADS: "8"}

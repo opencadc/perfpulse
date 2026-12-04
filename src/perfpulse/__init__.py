@@ -223,14 +223,13 @@ def _series(outcome: _Ok | _Failed) -> Series:
     return {"perfpulse_probe_success": 0.0, "perfpulse_probe_duration_seconds": outcome.seconds}
 
 
-def _push(series: Series, *, installation: str, probe: str, node: str | None) -> bool:
+def _push(series: Series, *, installation: str, probe: str) -> bool:
     """Export ``series`` once as unitless OTLP gauges; return whether Prometheus accepted them.
 
     The resource holds exactly ``service.namespace``, ``service.name`` and
     ``service.instance.id``, built with ``Resource(...)`` rather than ``Resource.create`` so no
     SDK or ``OTEL_RESOURCE_ATTRIBUTES`` attributes reach the receiver. Prometheus then stores
     ``job="<installation>/perfpulse"`` and ``instance=<probe>``, and writes no ``target_info``.
-    Node probes add only a ``node`` point attribute, which keeps one writer per series.
     ``MeterProvider.force_flush`` reports success even when the push failed, so this calls the
     exporter directly and checks its result.
     """
@@ -250,9 +249,8 @@ def _push(series: Series, *, installation: str, probe: str, node: str | None) ->
     provider = MeterProvider(resource=resource, metric_readers=[reader])
     try:
         meter = provider.get_meter("perfpulse")
-        attributes = {"node": node} if node else {}
         for name, value in series.items():
-            meter.create_gauge(name).set(value, attributes)
+            meter.create_gauge(name).set(value)
         data = reader.get_metrics_data()
     finally:
         provider.shutdown()
@@ -289,8 +287,9 @@ def main(argv: list[str] | None = None) -> int:
 
     Environment (set by the chart): ``PERFPULSE_INSTALLATION`` (required unless
     ``--dry-run``), ``PERFPULSE_PROBE`` (the values key; default the function name),
-    ``PERFPULSE_TIMEOUT`` (seconds, default 300), ``PERFPULSE_NODE`` (node probes),
-    ``OTEL_EXPORTER_OTLP_ENDPOINT`` and ``OTEL_EXPORTER_OTLP_TIMEOUT``.
+    ``PERFPULSE_TIMEOUT`` (seconds, default 300), ``PERFPULSE_SESSION_*`` (run the probe in a
+    CANFAR session; see ``perfpulse.sessions.in_session``), ``OTEL_EXPORTER_OTLP_ENDPOINT`` and
+    ``OTEL_EXPORTER_OTLP_TIMEOUT``.
 
     Args:
         argv: Command-line arguments; ``sys.argv[1:]`` when omitted.
@@ -318,7 +317,10 @@ def main(argv: list[str] | None = None) -> int:
         _log(event="bad_timeout", value=os.environ.get("PERFPULSE_TIMEOUT"))
         return 2
     probe = os.environ.get("PERFPULSE_PROBE") or fn.__name__
-    node = os.environ.get("PERFPULSE_NODE") or None
+    if os.environ.get("PERFPULSE_SESSION_IMAGE"):
+        from perfpulse.sessions import in_session
+
+        fn = in_session(fn, args.reference)
 
     outcome = _supervise(fn, timeout)
     series = _series(outcome)
@@ -339,7 +341,7 @@ def main(argv: list[str] | None = None) -> int:
         _log(**record, pushed=False)
         return 0 if ok else 1
 
-    pushed = _push(series, installation=installation, probe=probe, node=node)
+    pushed = _push(series, installation=installation, probe=probe)
     _log(**record, pushed=pushed)
     if not pushed:
         return 2

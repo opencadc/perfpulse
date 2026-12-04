@@ -1,11 +1,12 @@
 """Is user storage fast, and how full is it?
 
-These run as ``workload`` probes: in the session namespace, with the /arc claim mounted the way
-sessions mount it and an emptyDir at /scratch.
+``arc_scratch_copy`` and ``arc_usage`` run as session probes, so /arc and /scratch are the
+ones a user's session gets. ``vospace_listing`` runs in the CronJob.
 
 Inputs (environment):
     VOSPACE_HOME_URL, VOSPACE_PROJECTS_URL: Storage API URLs to list, e.g.
-        ``https://ws-uv.canfar.net/arc/nodes/home/<user>``. CANFAR_TOKEN authenticates.
+        ``https://ws-uv.canfar.net/arc/nodes/home/<user>``. The ``canfar`` client authenticates
+        (CANFAR_TOKEN, or the saved login).
     ARC_DIR: Writable directory on /arc for ``arc_scratch_copy``.
     SCRATCH_DIR: Scratch directory; default ``/scratch``.
     LARGE_FILE_BYTES: Size of the large copy; default 10**9 (the science team's 1 GB).
@@ -17,32 +18,29 @@ from __future__ import annotations
 import os
 import shutil
 import time
-import urllib.request
 from pathlib import Path
 
 from perfpulse import perfpulse
+from perfpulse.sessions import client
 
 _SMALL_FILES = 100
 _SMALL_BYTES = 1000
 _BLOCK = 1 << 20
 
 
-def _timed_get(url: str) -> float:
-    request = urllib.request.Request(
-        url, headers={"Authorization": f"Bearer {os.environ['CANFAR_TOKEN']}"}
-    )
+def _timed_get(http, url: str) -> float:
     started = time.monotonic()
-    with urllib.request.urlopen(request, timeout=600) as response:
-        response.read()
+    http.get(url).raise_for_status()
     return time.monotonic() - started
 
 
 @perfpulse
 def vospace_listing() -> dict[str, float]:
     """Time the storage API listing /home and /projects, permission checks included."""
+    http = client().client
     return {
-        "home_seconds": _timed_get(os.environ["VOSPACE_HOME_URL"]),
-        "projects_seconds": _timed_get(os.environ["VOSPACE_PROJECTS_URL"]),
+        "home_seconds": _timed_get(http, os.environ["VOSPACE_HOME_URL"]),
+        "projects_seconds": _timed_get(http, os.environ["VOSPACE_PROJECTS_URL"]),
     }
 
 
