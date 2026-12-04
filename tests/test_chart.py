@@ -1,3 +1,4 @@
+import json
 import shutil
 import subprocess
 from pathlib import Path
@@ -12,12 +13,7 @@ pytestmark = pytest.mark.skipif(shutil.which("helm") is None, reason="needs helm
 VALUES = """
 installation: canfar-skaha-prod
 authSecret: perfpulse-auth
-env: {SKAHA_URL: https://ws-uv.canfar.net/skaha/v1}
-workload:
-  namespace: canfar-workloads
-  queue: cadc-default
-  arcClaim: canfar-workloads-production-pvc
-  nodeSelector: {skaha.opencadc.org/node-pool: cadc}
+env: {CANFAR_URL: https://ws-uv.canfar.net/skaha/v1}
 probes:
   spawn-notebook:
     function: perfpulse.probes.skaha:spawn_session
@@ -27,12 +23,12 @@ probes:
   arc-copy:
     function: perfpulse.probes.storage:arc_scratch_copy
     schedule: "17 * * * *"
-    workload: true
-  disk-bench:
-    function: perfpulse.probes.node:disk_benchmark
-    schedule: "0 3 * * *"
-    workload: true
-    nodes: 3
+    session: {cores: 2, ram: 4}
+    env: {ARC_DIR: /arc/projects/p/perfpulse}
+  cpu:
+    function: perfpulse.probes.node:cpu_benchmark
+    schedule: "0 * * * *"
+    session: {}
   removed: null
 """
 
@@ -64,7 +60,7 @@ def env(cronjob):
 
 def test_one_cronjob_per_probe(tmp_path):
     docs = render(tmp_path)
-    assert set(docs) == {"pp-spawn-notebook", "pp-arc-copy", "pp-disk-bench"}
+    assert set(docs) == {"pp-spawn-notebook", "pp-arc-copy", "pp-cpu"}
     for cronjob in docs.values():
         assert cronjob["spec"]["concurrencyPolicy"] == "Forbid"
         assert cronjob["spec"]["jobTemplate"]["spec"]["backoffLimit"] == 0
@@ -87,35 +83,27 @@ def test_api_probe(tmp_path):
         "PERFPULSE_PROBE": "spawn-notebook",
         "PERFPULSE_TIMEOUT": "900",
         "SESSION_TYPE": "notebook",
-        "SKAHA_URL": "https://ws-uv.canfar.net/skaha/v1",
+        "CANFAR_URL": "https://ws-uv.canfar.net/skaha/v1",
     }.items() <= env(cronjob).items()
-    assert "kueue.x-k8s.io/queue-name" not in cronjob["spec"]["jobTemplate"]["metadata"]["labels"]
+    assert "PERFPULSE_SESSION_IMAGE" not in env(cronjob)
 
 
-def test_workload_probe_runs_in_the_session_namespace_through_kueue(tmp_path):
+def test_session_probe_launches_through_the_cronjob(tmp_path):
     cronjob = render(tmp_path)["pp-arc-copy"]
-    assert cronjob["metadata"]["namespace"] == "canfar-workloads"
-    labels = cronjob["spec"]["jobTemplate"]["metadata"]["labels"]
-    assert labels["kueue.x-k8s.io/queue-name"] == "cadc-default"
-    spec = pod(cronjob)
-    assert spec["nodeSelector"] == {"skaha.opencadc.org/node-pool": "cadc"}
-    container = spec["containers"][0]
-    assert "envFrom" not in container
-    assert {"name": "arc", "mountPath": "/arc", "subPath": "cavern"} in container["volumeMounts"]
-    claim = {v["name"]: v for v in spec["volumes"]}["arc"]["persistentVolumeClaim"]["claimName"]
-    assert claim == "canfar-workloads-production-pvc"
-    assert container["resources"]["requests"]["cpu"] == "1"
+    assert cronjob["metadata"]["namespace"] == "canfar-system-production"
+    container = pod(cronjob)["containers"][0]
+    assert container["envFrom"] == [{"secretRef": {"name": "perfpulse-auth"}}]
+    values = env(cronjob)
+    assert values["PERFPULSE_SESSION_IMAGE"].startswith("images.canfar.net/platform/perfpulse:")
+    assert (values["PERFPULSE_SESSION_CORES"], values["PERFPULSE_SESSION_RAM"]) == ("2", "4")
+    assert json.loads(values["PERFPULSE_SESSION_ENV"]) == {"ARC_DIR": "/arc/projects/p/perfpulse"}
+    assert env(render(tmp_path)["pp-cpu"])["PERFPULSE_SESSION_CORES"] == "1"
+    assert "PERFPULSE_SESSION_PRIVATE" not in values
 
 
-def test_node_probe_spreads_one_pod_per_node(tmp_path):
-    cronjob = render(tmp_path)["pp-disk-bench"]
-    job = cronjob["spec"]["jobTemplate"]["spec"]
-    assert job["completions"] == job["parallelism"] == 3
-    term = pod(cronjob)["affinity"]["podAntiAffinity"][
-        "requiredDuringSchedulingIgnoredDuringExecution"
-    ][0]
-    assert term["topologyKey"] == "kubernetes.io/hostname"
-    assert env(cronjob)["PERFPULSE_NODE"] == {"fieldRef": {"fieldPath": "spec.nodeName"}}
+def test_private_session_image_sends_the_registry_credential(tmp_path):
+    cronjob = render(tmp_path, VALUES + "sessionImage: {private: true}\n")["pp-arc-copy"]
+    assert env(cronjob)["PERFPULSE_SESSION_PRIVATE"] == "1"
 
 
 @pytest.mark.parametrize(
@@ -125,8 +113,11 @@ def test_node_probe_spreads_one_pod_per_node(tmp_path):
         ("installation: x\nprobes: {Bad: {function: a:b, schedule: '* * * * *'}}", "DNS-safe"),
         ("installation: x\nprobes: {a: {schedule: '* * * * *'}}", "function is required"),
         (
-            "installation: x\nprobes: {a: {function: a:b, schedule: '* * * * *', workload: true}}",
-            "workload.namespace is required",
+            (
+                "installation: x\nprobes: {a: {function: a:b, schedule: '* * * * *',"
+                " image: {repository: r}, session: {}}}"
+            ),
+            "set session.image too",
         ),
     ],
 )

@@ -234,7 +234,6 @@ def test_push_resource_is_exact_and_values_are_unitless_gauges(otlp, monkeypatch
         {"f_ready_seconds": 1.5, "perfpulse_probe_success": 1.0},
         installation="inst",
         probe="spawn-notebook",
-        node=None,
     )
     assert pushed is True
     [(path, request)] = otlp.requests
@@ -254,19 +253,10 @@ def test_push_resource_is_exact_and_values_are_unitless_gauges(otlp, monkeypatch
     assert metrics["f_ready_seconds"].gauge.data_points[0].as_double == 1.5
 
 
-def test_push_node_probe_adds_only_a_point_attribute(otlp):
-    assert pp._push({"disk_read_bytes_per_second": 9.0}, installation="i", probe="disk", node="n1")
-    [(_, request)] = otlp.requests
-    rm = request.resource_metrics[0]
-    assert _attrs(rm.resource.attributes)["service.instance.id"] == "disk"
-    [point] = rm.scope_metrics[0].metrics[0].gauge.data_points
-    assert _attrs(point.attributes) == {"node": "n1"}
-
-
 @pytest.mark.parametrize("status", [400, 503])
 def test_push_rejected(otlp, status):
     otlp.status = status
-    assert pp._push({"x_seconds": 1.0}, installation="i", probe="p", node=None) is False
+    assert pp._push({"x_seconds": 1.0}, installation="i", probe="p") is False
 
 
 def test_push_connection_refused(monkeypatch):
@@ -274,7 +264,7 @@ def test_push_connection_refused(monkeypatch):
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", f"http://127.0.0.1:{port}")
-    assert pp._push({"x_seconds": 1.0}, installation="i", probe="p", node=None) is False
+    assert pp._push({"x_seconds": 1.0}, installation="i", probe="p") is False
 
 
 def test_force_flush_reports_success_on_a_rejected_push(otlp):

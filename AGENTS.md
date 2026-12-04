@@ -18,7 +18,7 @@ Single-context repo: read root `CONTEXT.md` and `docs/adr/` when present. See `d
 - Implements changes with TDD vertical slices; tests exercise public interfaces, not implementation details.
 - Prefers deleting unused runtime config and orphan modules over keeping phantom switches.
 - Uses Grafana as the primary evidence surface; the CANFAR dashboards live in `opencadc/science-platform` under `helm/dashboards/`, not here.
-- Expects Skaha submission HTTP timeouts around 10 minutes because submissions can be slow (`SKAHA_HTTP_TIMEOUT_SECONDS`, default 600).
+- Every call to CANFAR goes through the `canfar` client (`perfpulse.sessions`), so perfpulse also tests the client users run.
 - Do not deploy or run ad-hoc containers in the target cluster unless explicitly asked; validate locally first.
 - Prefers step-by-step cluster recovery with explicit approval between destructive or state-changing kubectl steps.
 
@@ -29,6 +29,8 @@ Single-context repo: read root `CONTEXT.md` and `docs/adr/` when present. See `d
 - The OTLP resource is exactly `service.namespace`, `service.name`, `service.instance.id` (built with `Resource(...)`, not `Resource.create`), so Prometheus writes no `target_info`. `MeterProvider.force_flush` returns True on a failed push, so `_push` calls the exporter directly.
 - The OTel SDK's after-fork hook for a live `MeterProvider` deadlocks a forked child. The runner forks before OTel is loaded; tests run `gc.collect()` before each test for the same reason.
 - OTLP export goes to Prometheus's native receiver at `http://prometheus-operated.monitoring.svc:9090/api/v1/otlp` (`:4318` is closed); queries go through Mimir at `mimir-distributed-gateway.monitoring.svc/prometheus`.
-- `canfar-workloads` has node selector `skaha.opencadc.org/node-pool=cadc`; Kueue there has `manageJobsWithoutQueueName: false`, so workload probes carry the LocalQueue label (`cadc-default`, `src-default`). Sessions mount the /arc claim with `subPath: cavern`.
-- Skaha bearer tokens do not expire. Intermittent session-create HTTP 404 with a GMS `resource-caps` registry lookup failure is platform-side; the response body only exists client-side, so `spawn_session` puts it in the failure detail it logs.
+- Skaha launches only `images.canfar.net` images (HTTP 400 otherwise); that host is the same Harbor as `images.opencadc.org`, so session probes default to `images.canfar.net/platform/perfpulse`.
+- Sessions get env with spaces intact, `/scratch`, `/arc`, `HOME=/arc/home/<user>`, and their stdout/stderr through `GET /session/{id}?view=logs` after they complete.
+- The `canfar` client caps its HTTP timeout at 300 s, and its `SessionRequestError` message names only the exception type, so `perfpulse.sessions.launched` re-raises with Skaha's status and body.
+- Skaha bearer tokens do not expire. Intermittent session-create HTTP 404 with a GMS `resource-caps` registry lookup failure is platform-side.
 - Skaha allows each user 3 sessions, headless included; `spawn_session` sweeps its own leftover by name before creating one.
