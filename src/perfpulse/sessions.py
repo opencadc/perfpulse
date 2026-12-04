@@ -1,8 +1,9 @@
 """Launch, watch and remove CANFAR sessions through the ``canfar`` client.
 
-The probes and session mode share this. Credentials come from the client: ``CANFAR_TOKEN``
-and ``CANFAR_URL`` (the Skaha API, e.g. ``https://ws-uv.canfar.net/skaha/v1``) in a CronJob,
-or the saved ``canfar login`` on a laptop.
+The probes and session mode share this. ``CANFAR_URL`` names the Skaha API, e.g.
+``https://ws-uv.canfar.net/skaha/v1``. The token is, in order: ``CANFAR_TOKEN``; a CADC login
+with ``PERFPULSE_USERNAME`` and ``PERFPULSE_PASSWORD`` at ``PERFPULSE_LOGIN_URL``; the saved
+``canfar login`` on a laptop.
 """
 
 from __future__ import annotations
@@ -10,12 +11,14 @@ from __future__ import annotations
 import json
 import os
 import time
+import urllib.parse
+import urllib.request
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
 _POLL_SECONDS = 5.0
-RUNNING = frozenset({"Running"})
+_LOGIN_URL = "https://cadc-west-01.canfar.net/ac/login"
 DONE = frozenset({"Completed", "Succeeded"})
 FAILED = frozenset({"Failed", "Error", "Terminating"})
 
@@ -28,7 +31,23 @@ def client() -> Any:
     """Return a ``canfar`` Session client that raises on HTTP errors."""
     from canfar.sessions import Session
 
-    return Session(errors="raise", timeout=300)  # the client's ceiling: a slow submit is data
+    login = {}
+    if not os.environ.get("CANFAR_TOKEN") and os.environ.get("PERFPULSE_USERNAME"):
+        login = {"token": _login()}
+    return Session(errors="raise", timeout=300, **login)  # 300: the client's ceiling
+
+
+def _login() -> str:
+    """Trade the CADC username and password for a bearer token, once per run."""
+    form = urllib.parse.urlencode(
+        {"username": os.environ["PERFPULSE_USERNAME"], "password": os.environ["PERFPULSE_PASSWORD"]}
+    ).encode()
+    url = os.environ.get("PERFPULSE_LOGIN_URL", _LOGIN_URL)
+    with urllib.request.urlopen(url, data=form, timeout=30) as response:
+        token = response.read().decode().strip()
+    if not token:
+        raise SessionFailed(f"login at {url} returned no token")
+    return token
 
 
 def sweep(session: Any, name: str) -> int:
@@ -104,9 +123,15 @@ def in_session(fn: Callable[[], Any], reference: str) -> Callable[[], dict[str, 
     """Wrap ``fn`` so that it runs in a CANFAR headless session instead of in this process.
 
     The session runs ``perfpulse <reference> --dry-run`` in ``PERFPULSE_SESSION_IMAGE``, which
-    prints the series to its log. The wrapper reads them back and adds the session's own
-    timings, so the probe sees what a user's job sees: Skaha, Kueue, the image pull, /arc and
-    /scratch. Sessions cannot reach Prometheus, so this process pushes.
+    prints the series to its log. The wrapper reads them back and adds what a user waits for:
+
+    - ``create_seconds``: the create call, until Skaha answers with the session id.
+    - ``done_seconds``: the create call, until the session is seen Completed (polled every 5 s).
+    - ``swept_sessions``: leftovers of earlier runs, found by name and deleted first.
+
+    ``PERFPULSE_CREATED`` (epoch seconds, taken just before the create call) is in the session's
+    environment, so a probe inside it can time its own start. Sessions cannot reach Prometheus,
+    so this process pushes.
 
     Environment: ``PERFPULSE_SESSION_IMAGE``, ``PERFPULSE_SESSION_CORES`` and
     ``PERFPULSE_SESSION_RAM`` (GiB, default 1 each), ``PERFPULSE_SESSION_ENV``, a JSON
@@ -127,6 +152,7 @@ def in_session(fn: Callable[[], Any], reference: str) -> Callable[[], dict[str, 
             **json.loads(os.environ.get("PERFPULSE_SESSION_ENV", "{}")),
         }
         swept = sweep(session, name)
+        env["PERFPULSE_CREATED"] = f"{time.time():.3f}"
         started = time.monotonic()
         with launched(
             session,
@@ -140,10 +166,8 @@ def in_session(fn: Callable[[], Any], reference: str) -> Callable[[], dict[str, 
             env=env,
             private=os.environ.get("PERFPULSE_SESSION_PRIVATE") == "1",
         ) as session_id:
-            status = wait(session, session_id, RUNNING | DONE | FAILED)
-            running = time.monotonic()
-            if status in RUNNING:
-                status = wait(session, session_id, DONE | FAILED)
+            created = time.monotonic()
+            status = wait(session, session_id, DONE | FAILED)
             done = time.monotonic()
             log = session.logs(session_id)[session_id]
         values: dict[str, float] = {}
@@ -159,8 +183,8 @@ def in_session(fn: Callable[[], Any], reference: str) -> Callable[[], dict[str, 
             raise SessionFailed(f"session {session_id} ended {status}: {tail}")
         return {
             **values,
-            "session_start_seconds": running - started,  # create to first seen Running
-            "session_seconds": done - started,
+            "create_seconds": created - started,
+            "done_seconds": done - started,
             "swept_sessions": swept,
         }
 

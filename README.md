@@ -6,8 +6,8 @@ numbers. perfpulse runs each probe on a schedule and pushes the numbers to Prome
 OTLP, where the CANFAR Grafana dashboards read them.
 
 It ships as one container image (`images.opencadc.org/platform/perfpulse`) and one Helm chart
-(`chart/`). It talks to CANFAR through the [`canfar`](https://github.com/opencadc/canfar)
-Python client, so every run also tests the client and the API users depend on.
+(`chart/`). Session launches go through the [`canfar`](https://github.com/opencadc/canfar)
+Python client, so they also test the client and the API users depend on.
 
 ## How a run works
 
@@ -22,15 +22,19 @@ flowchart LR
 ```
 
 One process is one run of one probe: run once, push once, exit. Kubernetes owns the schedule,
-the deadline and the history. A run either reports every value or none.
+the deadline and the history. A run either reports every value or none. A probe runs one of
+three ways:
 
-- **In-process probes** run inside the CronJob pod. Use them for API timings
-  (`spawn_session`, `vospace_listing`).
-- **Session probes** run inside a CANFAR headless session that the CronJob launches with the
-  `canfar` client. The session gets what a user's job gets: Skaha, Kueue admission, the image
-  pull, /arc and /scratch. It prints its values to its log. The CronJob reads them back, adds
-  the session's own timings, and pushes. Sessions cannot reach Prometheus, so this hop is the
-  only way out.
+- **In process**, in the CronJob pod in the release namespace. For API timings such as
+  `vospace_listing`.
+- **Workload probe** (`workload: true`): the CronJob runs in the installation's session
+  namespace, admitted by Kueue like a user's job, on the session nodes, with /arc mounted the
+  way sessions mount it. No Skaha. For spot checks of /arc, /scratch, CPU and disk.
+- **Session probe** (`session:`): the CronJob launches a CANFAR headless session through Skaha
+  with the `canfar` client. The session runs the same function and prints its values to its
+  log; the CronJob reads them back, adds the launch timings and pushes. Sessions cannot reach
+  Prometheus, so this hop is the only way out. `session_launch` is the one built-in session
+  probe: it measures how long a user waits for a session.
 
 ## Write a probe
 
@@ -76,19 +80,11 @@ uv run perfpulse perfpulse.probes.node:cpu_benchmark --dry-run
 ```
 
 `--dry-run` prints the series instead of pushing them. Probes that call CANFAR use your saved
-`canfar login` when `CANFAR_TOKEN` is unset, so this starts and deletes a real session:
+`canfar login` when no token or login is set, so this launches and deletes a real session:
 
 ```bash
-SESSION_IMAGE=images.canfar.net/skaha/caom-utils:latest \
-  uv run perfpulse perfpulse.probes.skaha:spawn_session --dry-run
-```
-
-To run any probe as a session probe, name the image the session should run:
-
-```bash
-PERFPULSE_SESSION_IMAGE=images.canfar.net/platform/perfpulse:<tag> \
-PERFPULSE_SESSION_ENV='{"CPU_BENCHMARK_BYTES": "1073741824"}' \
-  uv run perfpulse perfpulse.probes.node:cpu_benchmark --dry-run
+PERFPULSE_SESSION_IMAGE=images.canfar.net/platform/perfpulse:<tag> PERFPULSE_SESSION_PRIVATE=1 \
+  uv run perfpulse perfpulse.probes.skaha:session_launch --dry-run
 ```
 
 | Exit code | Meaning |
@@ -108,26 +104,36 @@ The chart sets all of these.
 | `PERFPULSE_TIMEOUT` | seconds before the probe is stopped and reported failed (default 300) |
 | `PERFPULSE_SESSION_IMAGE` | run the probe in a headless session of this image (an `images.canfar.net` image) |
 | `PERFPULSE_SESSION_CORES`, `PERFPULSE_SESSION_RAM` | the session's cores and GiB (default 1 each) |
-| `PERFPULSE_SESSION_PRIVATE` | `1` sends a registry credential with the launch: a saved `canfar registry login`, or `CANFAR_REGISTRY__USERNAME` and `CANFAR_REGISTRY__SECRET` |
-| `PERFPULSE_SESSION_ENV` | JSON object of the session's environment; the session also gets `PERFPULSE_PROBE`, `PERFPULSE_TIMEOUT` and `PERFPULSE_SESSION_CORES` |
+| `PERFPULSE_SESSION_PRIVATE` | `1` sends a registry credential with the launch: `CANFAR_REGISTRY__USERNAME` and `CANFAR_REGISTRY__SECRET`, or a saved `canfar registry login` |
+| `PERFPULSE_SESSION_ENV` | JSON object of the session's environment; the session also gets `PERFPULSE_PROBE`, `PERFPULSE_TIMEOUT`, `PERFPULSE_SESSION_CORES` and `PERFPULSE_CREATED` |
+| `PERFPULSE_USERNAME`, `PERFPULSE_PASSWORD` | CADC login, traded for a token at `PERFPULSE_LOGIN_URL` (default `https://cadc-west-01.canfar.net/ac/login`) when `CANFAR_TOKEN` is unset |
 | `CANFAR_URL`, `CANFAR_TOKEN` | Skaha API (e.g. `https://ws-uv.canfar.net/skaha/v1`) and bearer token, read by the `canfar` client |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Prometheus OTLP receiver base, e.g. `http://prometheus-operated.monitoring.svc:9090/api/v1/otlp` |
 
 ## Built-in probes
 
-| Function | Where | Measures | Inputs |
+| Function | Run it as | Measures | Inputs |
 |---|---|---|---|
-| `perfpulse.probes.skaha:spawn_session` | in process | session create, Running and ready time (a notebook is ready when its URL answers); leftover sessions swept | `SESSION_IMAGE`, `SESSION_TYPE`, `SESSION_CMD`, `SESSION_ARGS` |
+| `perfpulse.probes.skaha:session_launch` | session, 1 core, 1 GiB | how long a user waits for a session (below) | none |
 | `perfpulse.probes.storage:vospace_listing` | in process | storage API listing time for /home and /projects | `VOSPACE_HOME_URL`, `VOSPACE_PROJECTS_URL` |
-| `perfpulse.probes.storage:arc_scratch_copy` | session | /arc ↔ /scratch copies: 100 × 1 KB and 1 × 1 GB, both ways, fsynced | `ARC_DIR`, `LARGE_FILE_BYTES` |
-| `perfpulse.probes.storage:arc_usage` | session | bytes and files under /arc home and projects, and filesystem fill | `ARC_ROOT` |
-| `perfpulse.probes.node:cpu_benchmark` | session | single-core sha256 throughput | `CPU_BENCHMARK_BYTES` |
-| `perfpulse.probes.node:disk_benchmark` | session | /scratch write and read throughput | `DISK_BENCHMARK_BYTES` |
-| `perfpulse.probes.swarp:swarp_coadd` | session | a CFIS coadd: copy 8 MEFs to /scratch, cut 20 CCDs with `imcopy`, weighted SWarp | `SWARP_DATA`, `SWARP_THREADS` |
+| `perfpulse.probes.storage:arc_scratch_copy` | workload | /arc ↔ /scratch copies: 100 × 1 KB and 1 × 1 GB, both ways, fsynced | `ARC_DIR`, `LARGE_FILE_BYTES` |
+| `perfpulse.probes.storage:arc_usage` | workload | bytes and files under /arc home and projects, and filesystem fill | `ARC_ROOT` |
+| `perfpulse.probes.node:cpu_benchmark` | workload | single-core sha256 throughput | `CPU_BENCHMARK_BYTES` |
+| `perfpulse.probes.node:disk_benchmark` | workload | /scratch write and read throughput | `DISK_BENCHMARK_BYTES` |
+| `perfpulse.probes.swarp:swarp_coadd` | workload, 8 cores | a CFIS coadd: copy 8 MEFs to /scratch, cut 20 CCDs with `imcopy`, weighted SWarp | `SWARP_DATA`, `SWARP_THREADS` |
 
-A session probe also reports `session_start_seconds` (create to first seen Running, polled
-every 5 s),
-`session_seconds` (create to done) and `swept_sessions`.
+`session_launch` writes:
+
+| Series | From | To |
+|---|---|---|
+| `session_launch_create_seconds` | the create call | Skaha answers with the session id |
+| `session_launch_start_seconds` | the create call | the session's process starts (Kueue admission, scheduling, image pull) |
+| `session_launch_done_seconds` | the create call | the session is seen Completed (polled every 5 s) |
+| `session_launch_swept_sessions` | | leftovers of earlier runs, found by name and deleted first |
+
+`start_seconds` is measured inside the session from `PERFPULSE_CREATED`, the epoch time the
+CronJob took just before the create call. Both clocks are the cluster's. Any other probe run as a
+session probe gets the same `create`, `done` and `swept` series under its own name.
 
 `swarp_coadd` is the benchmark from `canfartest`. Stage its inputs once into the directory
 `SWARP_DATA` names: `2761252p`, `2761749p`, `2761750p` and `2761763p`, each as
@@ -137,51 +143,69 @@ every 5 s),
 
 Install one release per installation, in that installation's system namespace. Each entry
 under `probes` becomes one CronJob. See [`chart/values.yaml`](chart/values.yaml) for every
-setting.
+setting. Spot checks every 30 minutes, staggered so they don't overlap:
 
 ```yaml
 installation: canfar-skaha-prod
-authSecret: perfpulse-auth   # a Secret with CANFAR_TOKEN, the probe account's token
+loginSecret: perfpulse-login   # the probe account's CADC `username` and `password`
 env: {CANFAR_URL: https://ws-uv.canfar.net/skaha/v1}
+sessionImage: {private: true}  # platform/ is a private Harbor project
+workload:
+  namespace: canfar-workloads
+  queue: cadc-default
+  arcClaim: canfar-workloads-production-pvc
+  runAsUser: 20004             # the probe account's uid, so it can write its /arc home
+  affinity:                    # the session pods' node affinity
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - {key: skaha.opencadc.org/node-type, operator: NotIn, values: [service-node]}
+              - {key: nvidia.com/gpu.count, operator: DoesNotExist}
 probes:
-  spawn-notebook:
-    function: perfpulse.probes.skaha:spawn_session
-    schedule: "*/10 * * * *"
+  session-launch:
+    function: perfpulse.probes.skaha:session_launch
+    schedule: "*/15 * * * *"
     timeout: 900
-    env: {SESSION_TYPE: notebook, SESSION_IMAGE: "images.canfar.net/skaha/<notebook>:<tag>"}
+    session: {cores: 1, ram: 1}
+  vospace-listing:
+    function: perfpulse.probes.storage:vospace_listing
+    schedule: "1,31 * * * *"
+    env:
+      VOSPACE_HOME_URL: https://ws-uv.canfar.net/arc/nodes/home/<probe user>
+      VOSPACE_PROJECTS_URL: https://ws-uv.canfar.net/arc/nodes/projects
   arc-copy:
     function: perfpulse.probes.storage:arc_scratch_copy
-    schedule: "17 * * * *"
-    timeout: 1800
-    session: {cores: 1, ram: 4}
-    env: {ARC_DIR: /arc/projects/<project>/perfpulse}
-  swarp:
-    function: perfpulse.probes.swarp:swarp_coadd
-    schedule: "0 */6 * * *"
-    timeout: 3600
-    session: {cores: 8, ram: 16}
-    env: {SWARP_DATA: /arc/projects/<project>/perfpulse/swarp}
+    schedule: "7,37 * * * *"
+    timeout: 1200
+    workload: true
+    env: {ARC_DIR: /arc/home/<probe user>/perfpulse}
+  cpu: {function: perfpulse.probes.node:cpu_benchmark, schedule: "13,43 * * * *", workload: true}
+  disk: {function: perfpulse.probes.node:disk_benchmark, schedule: "19,49 * * * *", workload: true}
 ```
 
 ```bash
-kubectl -n canfar-system create secret generic perfpulse-auth --from-literal=CANFAR_TOKEN=<token>
-helm upgrade --install perfpulse chart -n canfar-system -f values.yaml
+kubectl -n canfar-system-production create secret generic perfpulse-login \
+  --from-literal=username=<user> --from-literal=password=<password>
+helm upgrade --install perfpulse chart -n canfar-system-production -f values.yaml
 ```
 
 Things to know:
 
+- `loginSecret` is traded for a token on every run, and the same pair is the registry
+  credential for a private `sessionImage`. The account needs pull access to that Harbor
+  project, or Skaha's session pod fails with `ImagePullBackOff`.
 - Skaha allows a user 3 sessions, headless included. Each probe key holds at most one at a
-  time (`concurrencyPolicy: Forbid`), so give the probe account no more than 3 probes that
-  start sessions (`spawn_session` included) and can overlap.
+  time (`concurrencyPolicy: Forbid`), so give the probe account no more than 3 session probes.
 - A session gets only its probe's `env`, not the release-wide `env`. That env travels in
   Skaha's request URL, so never put a secret in it.
-- A session probe's `timeout` covers the queue wait and the image pull as well as the run.
+- A session or workload probe's `timeout` covers the queue wait and the image pull as well as
+  the run.
 - Skaha launches only `images.canfar.net` images. That host serves the same Harbor as
   `images.opencadc.org`, so the default `sessionImage` is the release image under that name.
-- Skaha refuses an image from a private Harbor project, or one it doesn't know, unless the
-  launch carries a registry credential. Set `sessionImage.private: true` and add
-  `CANFAR_REGISTRY__USERNAME` and `CANFAR_REGISTRY__SECRET` (a Harbor robot account) to
-  `authSecret`.
+- Workload probes get no `authSecret` or `loginSecret`: those live in the release namespace.
+  Their Jobs carry Kueue's queue label and restricted-PSA security contexts, and they push
+  OTLP from the session namespace.
 - Probes kept in another repository ship as an image built `FROM` the perfpulse image, with
   the probe modules copied into `/probes`, which is on `PYTHONPATH`.
 
@@ -192,12 +216,15 @@ Every series carries `job="<installation>/perfpulse"` (the perfpulse marker) and
 read it with a range function that spans at least one schedule interval:
 
 ```promql
-# Notebook start time, last run
-last_over_time(spawn_session_ready_seconds{job="canfar-skaha-prod/perfpulse", instance="spawn-notebook"}[30m])
+# Seconds until a user's session started, last run
+last_over_time(session_launch_start_seconds{job="canfar-skaha-prod/perfpulse", instance="session-launch"}[30m])
 
 # Share of runs that succeeded today
 avg_over_time(perfpulse_probe_success{job=~".+/perfpulse"}[1d])
 ```
+
+The CANFAR dashboards find launch probes by key: name them `session-launch` or
+`session-launch-<anything>`.
 
 ## Develop and release
 

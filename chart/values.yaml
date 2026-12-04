@@ -30,6 +30,11 @@ otlp:
 # sessionImage.private is true. Empty: none.
 authSecret: ""
 
+# -- Secret in the release namespace with the probe account's CADC `username` and `password`.
+# Each run trades them for a token at ac/login (unless authSecret sets CANFAR_TOKEN), and they
+# are also the registry credential for a private sessionImage. Empty: none.
+loginSecret: ""
+
 # -- Environment for every probe. Environment variables are a probe's only input. Set
 # CANFAR_URL to the installation's Skaha API, e.g. https://ws-uv.canfar.net/skaha/v1. Never
 # put secrets here or in a probe's env: a session probe's env travels in Skaha's request URL.
@@ -40,34 +45,58 @@ resources:
   requests: {cpu: 50m, memory: 128Mi}
   limits: {memory: 512Mi}
 
+# Where `workload: true` probes run: the installation's session namespace, admitted by Kueue
+# like a user's job, on the session nodes, with /arc mounted the way sessions mount it. They
+# skip Skaha and get no authSecret or loginSecret (those live in the release namespace).
+workload:
+  # -- Session namespace, e.g. canfar-workloads. Required when any probe sets workload.
+  namespace: ""
+  # -- Kueue LocalQueue, e.g. cadc-default. Required with namespace: Kueue does not manage
+  # Jobs without the label there (manageJobsWithoutQueueName is false).
+  queue: ""
+  # -- PersistentVolumeClaim of /arc in that namespace (Skaha's sessions.userStorage claim).
+  arcClaim: ""
+  # -- subPath of the claim mounted at /arc, as sessions mount it.
+  arcSubPath: cavern
+  # -- Pod affinity, e.g. the session pods' node affinity (no service or GPU nodes).
+  affinity: {}
+  # -- Non-root uid and gid that may write the probe directory on /arc.
+  runAsUser: 65532
+  # -- Workload probe resources: real requests, so Kueue quota accounts for them.
+  resources:
+    requests: {cpu: "1", memory: 2Gi}
+    limits: {memory: 2Gi}
+
 # -- Probes, keyed by a DNS-safe name: the CronJob suffix, the session or directory name and
 # the `instance` label. Remove an inherited probe with `<key>: null`.
 #   function  (required) "<module>:<function>" of a @perfpulse function
 #   schedule  (required) cron; one run at a time (concurrencyPolicy: Forbid)
 #   timeout   seconds before the probe is stopped and reported failed (default 300); for a
-#             session probe it covers the queue wait, the image pull and the run
+#             session or workload probe it covers the queue wait and the image pull too
 #   env       merged over the release-wide env; a session probe's session gets only this one
-#   session   run the function in a CANFAR headless session, as a user's job runs:
-#             {cores: 1, ram: 1 (GiB), image: {repository, tag, private}}; image defaults to
-#             sessionImage, and must be set when the probe sets image
+#   session   run the function in a CANFAR headless session through Skaha, as a user's job
+#             runs: {cores: 1, ram: 1 (GiB), image: {repository, tag, private}}; image
+#             defaults to sessionImage, and must be set when the probe sets image
+#   workload  true: run in workload.namespace (Kueue, session nodes, /arc), not through Skaha
 #   image     {repository, tag} override, for probes built FROM perfpulse elsewhere
 #   resources override
 probes: {}
 # Example:
-#   spawn-notebook:
-#     function: perfpulse.probes.skaha:spawn_session
-#     schedule: "*/10 * * * *"
+#   session-launch:
+#     function: perfpulse.probes.skaha:session_launch
+#     schedule: "*/15 * * * *"
 #     timeout: 900
-#     env: {SESSION_TYPE: notebook, SESSION_IMAGE: images.canfar.net/skaha/jupyter:<tag>}
+#     session: {cores: 1, ram: 1}
 #   arc-copy:
 #     function: perfpulse.probes.storage:arc_scratch_copy
-#     schedule: "17 * * * *"
-#     timeout: 1800
-#     session: {cores: 1, ram: 4}
-#     env: {ARC_DIR: /arc/projects/<project>/perfpulse}
+#     schedule: "7,37 * * * *"
+#     timeout: 1200
+#     workload: true
+#     env: {ARC_DIR: /arc/home/<probe user>/perfpulse}
 #   swarp:
 #     function: perfpulse.probes.swarp:swarp_coadd
 #     schedule: "0 */6 * * *"
 #     timeout: 3600
-#     session: {cores: 8, ram: 16}
-#     env: {SWARP_DATA: /arc/projects/<project>/perfpulse/swarp}
+#     workload: true
+#     resources: {requests: {cpu: "8", memory: 16Gi}, limits: {memory: 16Gi}}
+#     env: {SWARP_DATA: /arc/home/<probe user>/perfpulse/swarp, SWARP_THREADS: "8"}
