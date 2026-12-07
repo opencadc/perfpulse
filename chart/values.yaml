@@ -11,10 +11,11 @@ image:
   pullPolicy: IfNotPresent
 
 # -- Image session probes run in. Skaha launches only images.canfar.net images, a separate
-# Harbor from images.opencadc.org, so each release is copied there. Launched as a private image
-# with the loginSecret credential; the probe account needs pull access to the project.
+# Harbor from images.opencadc.org; release CI copies each image to the public skaha project.
+# Skaha still wants a registry login for an image outside its catalogue, so it launches private
+# with the loginSecret credential.
 sessionImage:
-  repository: images.canfar.net/ephemeral/perfpulse
+  repository: images.canfar.net/skaha/perfpulse
   tag: "0.1.24" # x-release-please-version
   # -- Send a registry credential with the launch, for an image Skaha doesn't know or a private
   # Harbor project. authSecret must then hold CANFAR_REGISTRY__USERNAME and CANFAR_REGISTRY__SECRET.

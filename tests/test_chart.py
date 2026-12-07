@@ -105,7 +105,7 @@ def test_session_probe_launches_through_the_cronjob(tmp_path):
     container = pod(cronjob)["containers"][0]
     assert container["envFrom"] == [{"secretRef": {"name": "perfpulse-auth"}}]
     values = env(cronjob)
-    assert values["PERFPULSE_SESSION_IMAGE"].startswith("images.canfar.net/ephemeral/perfpulse:")
+    assert values["PERFPULSE_SESSION_IMAGE"].startswith("images.canfar.net/skaha/perfpulse:")
     assert (values["PERFPULSE_SESSION_CORES"], values["PERFPULSE_SESSION_RAM"]) == ("2", "4")
     assert json.loads(values["PERFPULSE_SESSION_ENV"]) == {"SOME": "value"}
     assert env(render(tmp_path)["pp-cpu"])["PERFPULSE_SESSION_CORES"] == "1"

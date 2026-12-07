@@ -83,7 +83,7 @@ uv run perfpulse perfpulse.probes.node:cpu_benchmark --dry-run
 `canfar login` when no token or login is set, so this launches and deletes a real session:
 
 ```bash
-PERFPULSE_SESSION_IMAGE=images.canfar.net/ephemeral/perfpulse:<tag> PERFPULSE_SESSION_PRIVATE=1 \
+PERFPULSE_SESSION_IMAGE=images.canfar.net/skaha/perfpulse:<tag> PERFPULSE_SESSION_PRIVATE=1 \
   uv run perfpulse perfpulse.probes.skaha:session_launch --dry-run
 ```
 
@@ -102,7 +102,7 @@ The chart sets all of these.
 | `PERFPULSE_INSTALLATION` | installation id, becomes `service.namespace` (required unless `--dry-run`) |
 | `PERFPULSE_PROBE` | probe key, becomes `instance` and names the probe's session (default: the function name) |
 | `PERFPULSE_TIMEOUT` | seconds before the probe is stopped and reported failed (default 300) |
-| `PERFPULSE_SESSION_IMAGE` | run the probe in a headless session of this image (e.g. `images.canfar.net/ephemeral/perfpulse:<tag>`) |
+| `PERFPULSE_SESSION_IMAGE` | run the probe in a headless session of this image (e.g. `images.canfar.net/skaha/perfpulse:<tag>`) |
 | `PERFPULSE_SESSION_CORES`, `PERFPULSE_SESSION_RAM` | the session's cores and GiB (default 1 each) |
 | `PERFPULSE_SESSION_PRIVATE` | `1` sends a registry credential with the launch: `CANFAR_REGISTRY__USERNAME` and `CANFAR_REGISTRY__SECRET`, or a saved `canfar registry login` |
 | `PERFPULSE_SESSION_ENV` | JSON object of the session's environment; the session also gets `PERFPULSE_PROBE`, `PERFPULSE_TIMEOUT`, `PERFPULSE_SESSION_CORES` and `PERFPULSE_CREATED` |
@@ -202,9 +202,10 @@ Things to know:
 - A session or workload probe's `timeout` covers the queue wait and the image pull as well as
   the run.
 - Skaha launches only `images.canfar.net` images. That is a separate Harbor from
-  `images.opencadc.org`, so each release is copied to `images.canfar.net/ephemeral/perfpulse`.
-  It is launched as a private image with the `loginSecret` credential, so the probe account
-  needs pull access to `ephemeral`.
+  `images.opencadc.org`, so release CI copies each image to the public
+  `images.canfar.net/skaha/perfpulse`, the default `sessionImage`. Skaha refuses an image outside
+  its catalogue without a registry login (HTTP 400), so the session is launched private with the
+  `loginSecret` credential.
 - Workload probes get no `authSecret` or `loginSecret`: those live in the release namespace.
   Their Jobs carry Kueue's queue label and restricted-PSA security contexts, and they push
   OTLP from the session namespace.
