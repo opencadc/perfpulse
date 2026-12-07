@@ -15,6 +15,7 @@ permissions:
 env:
   REGISTRY: images.opencadc.org
   IMAGE: platform/perfpulse
+  HAS_CANFAR_HARBOR: ${{ secrets.CANFAR_HARBOR_USERNAME != '' }}
   IMAGE_TAG: ${{ github.event_name == 'repository_dispatch' && github.event.client_payload.tag_name || github.ref_name }}
 
 jobs:
@@ -100,6 +101,19 @@ jobs:
       - name: Cosign Container Image
         run: |
           cosign sign --yes "${{ env.REGISTRY }}/${{ env.IMAGE }}@${{ steps.build.outputs.digest }}" --upload
+      # Skaha launches only images.canfar.net images, a separate Harbor: copy the release there
+      # for session probes. Skipped until the repository has the CANFAR_HARBOR_* secrets.
+      - name: Copy image to images.canfar.net
+        env:
+          CANFAR_HARBOR_USERNAME: ${{ secrets.CANFAR_HARBOR_USERNAME }}
+          CANFAR_HARBOR_SECRET: ${{ secrets.CANFAR_HARBOR_SECRET }}
+        if: env.HAS_CANFAR_HARBOR == 'true'
+        run: |
+          set -euo pipefail
+          echo "${CANFAR_HARBOR_SECRET}" | docker login images.canfar.net -u "${CANFAR_HARBOR_USERNAME}" --password-stdin
+          docker buildx imagetools create \
+            --tag "images.canfar.net/skaha/perfpulse:${{ env.IMAGE_TAG }}" \
+            "${{ env.REGISTRY }}/${{ env.IMAGE }}@${{ steps.build.outputs.digest }}"
       - name: Push Helm chart to Harbor chart repository (non-OCI; Helm Charts tab)
         env:
           HELM_REPO_BASE_URL: ${{ vars.HARBOR_HELM_BASE_URL }}
