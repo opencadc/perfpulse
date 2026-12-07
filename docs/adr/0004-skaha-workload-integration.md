@@ -1,5 +1,7 @@
 # Skaha session probe contract
 
+Superseded by [0007](0007-session-probes-through-canfar.md): the HTTP calls now go through the `canfar` client. The wire details below still describe what Skaha expects.
+
 The session probe (`perfpulse.probes.skaha:spawn_session`) must speak Skaha's HTTP API exactly as
 below. Learned on staging in 2026-06 and kept through the Python rewrite.
 

@@ -32,6 +32,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PATH="/opt/venv/bin:$PATH" \
     PYTHONPATH=/probes
 
+# SWarp and cfitsio's imcopy for perfpulse.probes.swarp.
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends swarp libcfitsio-bin \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN groupadd --system --gid 65532 perfpulse \
     && useradd --system --uid 65532 --gid perfpulse --home-dir /nonexistent --shell /usr/sbin/nologin perfpulse \
     && mkdir /probes

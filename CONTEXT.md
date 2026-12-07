@@ -17,8 +17,8 @@ value it returned or none (`perfpulse_probe_success` 0).
 _Avoid_: iteration, campaign
 
 **Probe key**:
-The chart's name for one scheduled use of a probe (`spawn-notebook`, `spawn-headless` both run
-`spawn_session`). It becomes the `instance` label and names the probe's session or directory.
+The chart's name for one scheduled use of a probe (`session-launch` runs `session_launch`). It
+becomes the `instance` label and names the probe's session or directory.
 
 **Installation**:
 One CANFAR deployment: canfar staging, canfar prod, SRC staging, SRC prod. Its id is the Skaha
@@ -26,12 +26,17 @@ release name (`canfar-skaha-prod`). It becomes `service.namespace`, so every ser
 `job="<installation>/perfpulse"`.
 _Avoid_: environment, cluster (all four share the keel-prod cluster)
 
-**Workload probe**:
-A probe that runs in the installation's session namespace through Kueue with /arc mounted, so it
-sees storage the way a session does.
+**Session probe**:
+A probe whose function runs inside a CANFAR headless session launched through Skaha with the
+`canfar` client. The session prints its values to its log; the CronJob reads them back, adds
+the launch timings and pushes. `session_launch` is the one built in.
+_Avoid_: worker pod
 
-**Node probe**:
-A probe run on N nodes at once, one pod per node, each series labelled `node`.
+**Workload probe**:
+A probe whose CronJob runs in the session namespace, admitted by Kueue, on the session nodes,
+with /arc mounted like a session's. No Skaha. Used for spot checks of /arc, /scratch, CPU and
+disk.
+_Avoid_: benchmark job
 
 ## Invariants
 
