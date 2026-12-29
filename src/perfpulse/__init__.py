@@ -284,7 +284,8 @@ def main(argv: list[str] | None = None) -> int:
 
     Environment (set by the chart): ``PERFPULSE_INSTALLATION`` (required unless
     ``--dry-run``), ``PERFPULSE_PROBE`` (the values key; default the function name),
-    ``PERFPULSE_TIMEOUT`` (seconds, default 300), ``PERFPULSE_SESSION_*`` (run the probe in a
+    ``PERFPULSE_TIMEOUT`` (seconds, default 300), ``PERFPULSE_GRACE`` (seconds a timed-out
+    probe gets to clean up, default 20), ``PERFPULSE_SESSION_*`` (run the probe in a
     CANFAR session; see ``perfpulse.sessions.in_session``), ``OTEL_EXPORTER_OTLP_ENDPOINT`` and
     ``OTEL_EXPORTER_OTLP_TIMEOUT``.
 
@@ -310,8 +311,13 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         timeout = float(os.environ.get("PERFPULSE_TIMEOUT", "300"))
+        grace = float(os.environ.get("PERFPULSE_GRACE", _GRACE_SECONDS))
     except ValueError:
-        _log(event="bad_timeout", value=os.environ.get("PERFPULSE_TIMEOUT"))
+        _log(
+            event="bad_timeout",
+            timeout=os.environ.get("PERFPULSE_TIMEOUT"),
+            grace=os.environ.get("PERFPULSE_GRACE"),
+        )
         return 2
     probe = os.environ.get("PERFPULSE_PROBE") or fn.__name__
     if os.environ.get("PERFPULSE_SESSION_IMAGE"):
@@ -319,7 +325,7 @@ def main(argv: list[str] | None = None) -> int:
 
         fn = in_session(fn, args.reference)
 
-    outcome = _supervise(fn, timeout)
+    outcome = _supervise(fn, timeout, grace)
     series = _series(outcome)
     ok = isinstance(outcome, _Ok)
     record: dict[str, object] = {

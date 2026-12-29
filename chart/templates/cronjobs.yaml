@@ -65,6 +65,7 @@ spec:
             - {name: PERFPULSE_INSTALLATION, value: {{ $installation | quote }}}
             - {name: PERFPULSE_PROBE, value: {{ ternary (printf "%s-test" $key) $key $test | quote }}}
             - {name: PERFPULSE_TIMEOUT, value: {{ $timeout | quote }}}
+            - {name: PERFPULSE_GRACE, value: {{ $grace | quote }}}
             - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: {{ $root.Values.otlp.endpoint | quote }}}
             - {name: OTEL_EXPORTER_OTLP_TIMEOUT, value: {{ $root.Values.otlp.timeoutSeconds | quote }}}
             - {name: HOME, value: /tmp}  # the canfar client looks for ~/.canfar
