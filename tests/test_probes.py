@@ -15,8 +15,6 @@ from perfpulse.probes import node, skaha, storage
 
 
 class FakeSkaha:
-    """Just enough Skaha: list, create (plain-text id), poll, logs and delete."""
-
     def __init__(self, statuses=("Pending", "Running"), create_status=200):
         self.sessions: dict[str, dict] = {}
         self.requests: list[tuple[str, str, dict, dict]] = []
@@ -113,7 +111,7 @@ LAUNCH = "perfpulse.probes.skaha:session_launch"
 STARTED = "session_launch_start_seconds 12.5\nperfpulse_probe_success 1.0\n"
 
 
-def _launch(server, monkeypatch, statuses=None):
+def _launch(server, monkeypatch):
     server.logs = STARTED if server.logs == "" else server.logs
     monkeypatch.setenv("PERFPULSE_SESSION_IMAGE", "images.opencadc.org/platform/perfpulse:1")
     return sessions.in_session(skaha.session_launch, LAUNCH)
@@ -149,7 +147,7 @@ def test_session_launch_inside_the_session_times_its_own_start(monkeypatch):
 
 
 def test_a_session_that_never_ran_is_still_timed_to_done(fake, monkeypatch):
-    server = fake(statuses=("Completed",))  # finished before the first poll: still a result
+    server = fake(statuses=("Completed",))
     assert _launch(server, monkeypatch)()["start_seconds"] == 12.5
 
 
@@ -217,14 +215,11 @@ def test_in_session_without_a_success_line_fails(fake, monkeypatch):
         _launch(server, monkeypatch)()
 
 
-# storage
-
-
 def test_arc_scratch_copy_times_four_copies_and_cleans_up(tmp_path, monkeypatch):
     arc, scratch = tmp_path / "arc", tmp_path / "scratch"
     arc.mkdir()
     scratch.mkdir()
-    (arc / "perfpulse-arc-copy").mkdir()  # a dead run's leftover
+    (arc / "perfpulse-arc-copy").mkdir()
     monkeypatch.setenv("ARC_DIR", str(arc))
     monkeypatch.setenv("SCRATCH_DIR", str(scratch))
     monkeypatch.setenv("LARGE_FILE_BYTES", str(3 * (1 << 20) + 5))
@@ -263,9 +258,6 @@ def test_vospace_listing_times_both_urls(fake, monkeypatch):
     assert all(r[3]["Authorization"] == "Bearer t0ken" for r in _calls(server, "GET"))
 
 
-# node
-
-
 def test_node_benchmarks(tmp_path, monkeypatch):
     monkeypatch.setenv("CPU_BENCHMARK_BYTES", str(4 << 20))
     monkeypatch.setenv("DISK_BENCHMARK_BYTES", str(4 << 20))
@@ -274,9 +266,6 @@ def test_node_benchmarks(tmp_path, monkeypatch):
     values = node.disk_benchmark()
     assert values["write_bytes_per_second"] > 0 and values["read_bytes_per_second"] > 0
     assert list(tmp_path.iterdir()) == []
-
-
-# every built-in probe
 
 
 def _builtin_probes():

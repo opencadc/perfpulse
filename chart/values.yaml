@@ -18,7 +18,7 @@ sessionImage:
   repository: images.canfar.net/skaha/perfpulse
   tag: "0.1.24" # x-release-please-version
   # -- Send a registry credential with the launch, for an image Skaha doesn't know or a private
-  # Harbor project. authSecret must then hold CANFAR_REGISTRY__USERNAME and CANFAR_REGISTRY__SECRET.
+  # Harbor project. Needs loginSecret, which supplies CANFAR_REGISTRY__USERNAME and __SECRET.
   private: true
 
 otlp:
@@ -27,9 +27,8 @@ otlp:
   # -- Seconds the exporter retries a push. Counted into terminationGracePeriodSeconds.
   timeoutSeconds: 10
 
-# -- Secret in the release namespace whose keys become environment variables of every probe:
-# CANFAR_TOKEN, the probe account's bearer token, and the registry credential when
-# sessionImage.private is true. Empty: none.
+# -- Secret in the release namespace whose keys become environment variables of every
+# non-workload probe, e.g. CANFAR_TOKEN, the probe account's bearer token. Empty: none.
 authSecret: ""
 
 # -- Secret in the release namespace with the probe account's CADC `username` and `password`.

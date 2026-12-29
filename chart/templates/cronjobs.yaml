@@ -1,5 +1,4 @@
 {{- /*
-One CronJob per probe. Each tick runs `perfpulse <function>` once: one run, one OTLP push.
 Forbid keeps one writer per series, so Prometheus never sees out-of-order samples.
 `helm test` runs each probe once as `<key>-test`, its own series and session name.
 */ -}}

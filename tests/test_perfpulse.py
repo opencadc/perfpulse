@@ -21,9 +21,6 @@ def clean_env(monkeypatch):
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_TIMEOUT", "2")
 
 
-# naming
-
-
 def test_name_is_function_underscore_key():
     assert pp._validate("f", {"k": 1, "ready_seconds": 2.5}) == {"f_k": 1.0, "f_ready_seconds": 2.5}
 
@@ -71,9 +68,6 @@ def test_all_or_nothing():
     assert pp._series(out).keys() == {"perfpulse_probe_success", "perfpulse_probe_duration_seconds"}
 
 
-# decorator
-
-
 def test_decorator_marks_and_returns_unchanged():
     def arc_copy():
         return {"seconds": 1}
@@ -113,9 +107,6 @@ def test_decorator_rejects_names(name):
 def test_decorator_rejects_lambda():
     with pytest.raises(ValueError):
         pp.perfpulse(lambda: {})
-
-
-# supervise
 
 
 def test_supervise_ok():
@@ -220,9 +211,6 @@ def test_series_shapes():
     }
 
 
-# push
-
-
 def _attrs(kvs):
     return {kv.key: kv.value.string_value for kv in kvs}
 
@@ -268,7 +256,6 @@ def test_push_connection_refused(monkeypatch):
 
 
 def test_force_flush_reports_success_on_a_rejected_push(otlp):
-    """Why _push calls export() directly."""
     from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
     from opentelemetry.sdk.metrics import MeterProvider
     from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
@@ -280,9 +267,6 @@ def test_force_flush_reports_success_on_a_rejected_push(otlp):
     assert provider.force_flush() is True
     assert len(otlp.requests) == 1
     provider.shutdown()
-
-
-# main
 
 
 @pytest.fixture

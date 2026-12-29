@@ -1,7 +1,5 @@
-# perfpulse image: locked uv install into python slim, non-root. The entrypoint runs one probe:
-#   perfpulse <module>:<function>
 # Probes from other repositories: FROM this image, COPY modules into /probes (on PYTHONPATH).
-# Base images match science-platform/metrics (pinned by digest).
+# Base images match science-platform/metrics.
 FROM ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f AS uv
 
 FROM python:3.15-slim@sha256:94d3426f1def7db4a106a232ac121bfd975393e5dfd40a619b955fae45fe7913 AS builder

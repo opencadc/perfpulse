@@ -26,14 +26,12 @@ packages = ["src/perfpulse"]
 dev = [
     "pytest>=9.0.3",
     "pytest-timeout>=2.4",
-    "pyyaml>=6.0.2",
     "ruff>=0.14.2",
 ]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 timeout = 60
-markers = ["integration: needs a real Prometheus (PERFPULSE_IT_PROMETHEUS)"]
 
 [tool.ruff]
 line-length = 100

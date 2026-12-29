@@ -1,6 +1,6 @@
 """Launch, watch and remove CANFAR sessions through the ``canfar`` client.
 
-The probes and session mode share this. ``CANFAR_URL`` names the Skaha API, e.g.
+``CANFAR_URL`` names the Skaha API, e.g.
 ``https://ws-uv.canfar.net/skaha/v1``. The token is, in order: ``CANFAR_TOKEN``; a CADC login
 with ``PERFPULSE_USERNAME`` and ``PERFPULSE_PASSWORD`` at ``PERFPULSE_LOGIN_URL``; the saved
 ``canfar login`` on a laptop.
@@ -38,7 +38,6 @@ def client() -> Any:
 
 
 def _login() -> str:
-    """Trade the CADC username and password for a bearer token, once per run."""
     form = urllib.parse.urlencode(
         {"username": os.environ["PERFPULSE_USERNAME"], "password": os.environ["PERFPULSE_PASSWORD"]}
     ).encode()
@@ -85,7 +84,6 @@ def launched(session: Any, name: str, image: str, **create: Any) -> Iterator[str
 
 
 def _answer(error: Exception) -> str:
-    """Skaha's status and body for an HTTP error, or the error itself for a network one."""
     response = getattr(error, "response", None)
     if response is None:
         return f"{type(error).__name__}: {error}"
@@ -94,8 +92,6 @@ def _answer(error: Exception) -> str:
 
 def wait(session: Any, session_id: str, until: frozenset[str]) -> str:
     """Poll until the status is in ``until`` and return it. The probe deadline bounds this.
-
-    A failed poll is retried on the next tick; only a 404 means the session is gone.
 
     Raises:
         SessionFailed: The session failed or disappeared first.
@@ -110,12 +106,11 @@ def wait(session: Any, session_id: str, until: frozenset[str]) -> str:
             if any(a.startswith("HTTP 404") for a in answers):
                 raise SessionFailed(f"session {session_id} disappeared") from None
             print(f"poll {session_id} failed: {'; '.join(answers)}", flush=True)
-            time.sleep(_POLL_SECONDS)
-            continue
-        if status in until:
-            return status
-        if status in FAILED:
-            raise SessionFailed(f"session {session_id} is {status}")
+        else:
+            if status in until:
+                return status
+            if status in FAILED:
+                raise SessionFailed(f"session {session_id} is {status}")
         time.sleep(_POLL_SECONDS)
 
 
@@ -126,7 +121,7 @@ def in_session(fn: Callable[[], Any], reference: str) -> Callable[[], dict[str, 
     prints the series to its log. The wrapper reads them back and adds what a user waits for:
 
     - ``create_seconds``: the create call, until Skaha answers with the session id.
-    - ``done_seconds``: the create call, until the session is seen Completed (polled every 5 s).
+    - ``done_seconds``: the create call, until the session is seen finished.
     - ``swept_sessions``: leftovers of earlier runs, found by name and deleted first.
 
     ``PERFPULSE_CREATED`` (epoch seconds, taken just before the create call) is in the session's
