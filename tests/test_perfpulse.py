@@ -287,6 +287,16 @@ def probes_module(tmp_path, monkeypatch):
 
             def undecorated():
                 return {}
+
+            @perfpulse
+            def immortal():
+                import time
+
+                while True:
+                    try:
+                        time.sleep(60)
+                    except BaseException:
+                        pass
             """
         )
     )
@@ -350,3 +360,16 @@ def test_main_dry_run_prints_and_does_not_push(probes_module, otlp, capsys):
     assert "good_ready_seconds 1.0" in out and "perfpulse_probe_success 1.0" in out
     assert pp.main([f"{probes_module}:bad", "--dry-run"]) == 1
     assert otlp.requests == []
+
+
+def test_main_kills_after_the_grace_it_is_given(probes_module, monkeypatch):
+    monkeypatch.setenv("PERFPULSE_TIMEOUT", "0.3")
+    monkeypatch.setenv("PERFPULSE_GRACE", "0.5")
+    started = time.monotonic()
+    assert pp.main([f"{probes_module}:immortal", "--dry-run"]) == 1
+    assert time.monotonic() - started < 3
+
+
+def test_main_bad_grace_exits_2(probes_module, monkeypatch):
+    monkeypatch.setenv("PERFPULSE_GRACE", "soon")
+    assert pp.main([f"{probes_module}:good", "--dry-run"]) == 2
