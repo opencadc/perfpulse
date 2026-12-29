@@ -1,12 +1,123 @@
 {{- /*
 One CronJob per probe. Each tick runs `perfpulse <function>` once: one run, one OTLP push.
 Forbid keeps one writer per series, so Prometheus never sees out-of-order samples.
-A probe with `session` runs its function in a CANFAR headless session instead; the CronJob
-launches it through the canfar client, waits, reads the values from its log and pushes.
-A `workload` probe runs in the session namespace: Kueue-admitted, on session nodes, with /arc.
+`helm test` runs each probe once as `<key>-test`, its own series and session name.
 */ -}}
-{{- $installation := required "installation is required: the Skaha release name, e.g. canfar-skaha-prod" .Values.installation -}}
+{{- define "perfpulse.job" -}}
+{{- $root := .root }}
+{{- $key := .key }}
+{{- $probe := .probe }}
+{{- $test := .test }}
+{{- $installation := $root.Values.installation }}
 {{- $grace := 20 -}}
+{{- $timeout := int ($probe.timeout | default 300) }}
+{{- $workload := $probe.workload | default false }}
+{{- $w := $root.Values.workload }}
+{{- $image := merge (deepCopy ($probe.image | default dict)) $root.Values.image }}
+{{- $env := merge (deepCopy ($probe.env | default dict)) ($root.Values.env | default dict) }}
+{{- $labels := dict "app.kubernetes.io/name" "perfpulse" "app.kubernetes.io/instance" $root.Release.Name "app.kubernetes.io/managed-by" $root.Release.Service "perfpulse.opencadc.org/probe" $key }}
+metadata:
+  {{- if $test }}
+  name: {{ printf "%s-%s-test" $root.Release.Name $key }}
+  namespace: {{ ternary $w.namespace $root.Release.Namespace $workload }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+  {{- end }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+    {{- if $workload }}
+    kueue.x-k8s.io/queue-name: {{ $w.queue }}
+    {{- end }}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: {{ add $timeout 90 }}
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        {{- toYaml $labels | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      # The probe gets `grace` to clean up, then the push may retry for otlp.timeoutSeconds.
+      terminationGracePeriodSeconds: {{ add $grace $root.Values.otlp.timeoutSeconds 15 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ ternary $w.runAsUser 65532 $workload }}
+        runAsGroup: {{ ternary $w.runAsUser 65532 $workload }}
+        seccompProfile:
+          type: RuntimeDefault
+      {{- if and $workload $w.affinity }}
+      affinity:
+        {{- toYaml $w.affinity | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: probe
+          image: "{{ $image.repository }}:{{ $image.tag }}"
+          imagePullPolicy: {{ $image.pullPolicy | default "IfNotPresent" }}
+          {{- if $test }}
+          # Exit 1 is a failed probe that was still reported: the install works. 2: it does not.
+          command: [sh, -c, 'perfpulse "$0"; [ $? -le 1 ]', {{ $probe.function | quote }}]
+          {{- else }}
+          args: [{{ $probe.function | quote }}]
+          {{- end }}
+          env:
+            - {name: PERFPULSE_INSTALLATION, value: {{ $installation | quote }}}
+            - {name: PERFPULSE_PROBE, value: {{ ternary (printf "%s-test" $key) $key $test | quote }}}
+            - {name: PERFPULSE_TIMEOUT, value: {{ $timeout | quote }}}
+            - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: {{ $root.Values.otlp.endpoint | quote }}}
+            - {name: OTEL_EXPORTER_OTLP_TIMEOUT, value: {{ $root.Values.otlp.timeoutSeconds | quote }}}
+            - {name: HOME, value: /tmp}  # the canfar client looks for ~/.canfar
+            {{- if hasKey $probe "session" }}
+            {{- $s := $probe.session | default dict }}
+            {{- $sessionImage := merge (deepCopy ($s.image | default dict)) $root.Values.sessionImage }}
+            - {name: PERFPULSE_SESSION_IMAGE, value: "{{ $sessionImage.repository }}:{{ $sessionImage.tag }}"}
+            - {name: PERFPULSE_SESSION_CORES, value: {{ $s.cores | default 1 | quote }}}
+            - {name: PERFPULSE_SESSION_RAM, value: {{ $s.ram | default 1 | quote }}}
+            - {name: PERFPULSE_SESSION_ENV, value: {{ $probe.env | default dict | toJson | quote }}}
+            {{- if $sessionImage.private }}
+            - {name: PERFPULSE_SESSION_PRIVATE, value: "1"}
+            {{- end }}
+            {{- end }}
+            {{- range $k, $v := $env }}
+            - {name: {{ $k }}, value: {{ $v | toString | quote }}}
+            {{- end }}
+            {{- if not $workload }}
+            {{- with $root.Values.loginSecret }}
+            {{- range $name, $key := dict "PERFPULSE_USERNAME" "username" "PERFPULSE_PASSWORD" "password" "CANFAR_REGISTRY__USERNAME" "username" "CANFAR_REGISTRY__SECRET" "password" }}
+            - {name: {{ $name }}, valueFrom: {secretKeyRef: {name: {{ $root.Values.loginSecret }}, key: {{ $key }}}}}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+          {{- if and $root.Values.authSecret (not $workload) }}
+          envFrom:
+            - secretRef:
+                name: {{ $root.Values.authSecret }}
+          {{- end }}
+          resources:
+            {{- toYaml ($probe.resources | default (ternary $w.resources $root.Values.resources $workload)) | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: scratch, mountPath: /scratch}
+            - {name: tmp, mountPath: /tmp}
+            {{- if and $workload $w.arcClaim }}
+            - {name: arc, mountPath: /arc, subPath: {{ $w.arcSubPath | quote }}}
+            {{- end }}
+      volumes:
+        - {name: scratch, emptyDir: {}}
+        - {name: tmp, emptyDir: {}}
+        {{- if and $workload $w.arcClaim }}
+        - name: arc
+          persistentVolumeClaim:
+            claimName: {{ $w.arcClaim }}
+        {{- end }}
+{{- end }}
+{{- $_ := required "installation is required: the Skaha release name, e.g. canfar-skaha-prod" .Values.installation -}}
 {{- range $key, $probe := .Values.probes }}
 {{- if $probe }}
 {{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $key) }}
@@ -16,9 +127,8 @@ A `workload` probe runs in the session namespace: Kueue-admitted, on session nod
 {{- if gt (len $name) 52 }}
 {{- fail (printf "probes.%s: CronJob name %q is longer than 52 characters" $key $name) }}
 {{- end }}
-{{- $function := required (printf "probes.%s.function is required" $key) $probe.function }}
+{{- $_ := required (printf "probes.%s.function is required" $key) $probe.function }}
 {{- $schedule := required (printf "probes.%s.schedule is required" $key) $probe.schedule }}
-{{- $timeout := int ($probe.timeout | default 300) }}
 {{- $workload := $probe.workload | default false }}
 {{- $w := $.Values.workload }}
 {{- if $workload }}
@@ -28,9 +138,10 @@ A `workload` probe runs in the session namespace: Kueue-admitted, on session nod
 {{- fail (printf "probes.%s: set session or workload, not both" $key) }}
 {{- end }}
 {{- end }}
-{{- $image := merge (deepCopy ($probe.image | default dict)) $.Values.image }}
-{{- $env := merge (deepCopy ($probe.env | default dict)) ($.Values.env | default dict) }}
-{{- $labels := dict "app.kubernetes.io/name" "perfpulse" "app.kubernetes.io/instance" $.Release.Name "app.kubernetes.io/managed-by" $.Release.Service "perfpulse.opencadc.org/probe" $key }}
+{{- if and (hasKey $probe "session") $probe.image (not ($probe.session | default dict).image) }}
+{{- fail (printf "probes.%s: set session.image too; the session runs sessionImage, not image" $key) }}
+{{- end }}
+{{- $ctx := dict "root" $ "key" $key "probe" $probe }}
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -38,7 +149,10 @@ metadata:
   name: {{ $name }}
   namespace: {{ ternary $w.namespace $.Release.Namespace $workload }}
   labels:
-    {{- toYaml $labels | nindent 4 }}
+    app.kubernetes.io/name: perfpulse
+    app.kubernetes.io/instance: {{ $.Release.Name }}
+    app.kubernetes.io/managed-by: {{ $.Release.Service }}
+    perfpulse.opencadc.org/probe: {{ $key }}
 spec:
   schedule: {{ $schedule | quote }}
   concurrencyPolicy: Forbid
@@ -46,96 +160,10 @@ spec:
   successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 3
   jobTemplate:
-    metadata:
-      labels:
-        {{- toYaml $labels | nindent 8 }}
-        {{- if $workload }}
-        kueue.x-k8s.io/queue-name: {{ $w.queue }}
-        {{- end }}
-    spec:
-      backoffLimit: 0
-      activeDeadlineSeconds: {{ add $timeout 90 }}
-      ttlSecondsAfterFinished: 3600
-      template:
-        metadata:
-          labels:
-            {{- toYaml $labels | nindent 12 }}
-        spec:
-          restartPolicy: Never
-          automountServiceAccountToken: false
-          # The probe gets `grace` to clean up, then the push may retry for otlp.timeoutSeconds.
-          terminationGracePeriodSeconds: {{ add $grace $.Values.otlp.timeoutSeconds 15 }}
-          securityContext:
-            runAsNonRoot: true
-            runAsUser: {{ ternary $w.runAsUser 65532 $workload }}
-            runAsGroup: {{ ternary $w.runAsUser 65532 $workload }}
-            seccompProfile:
-              type: RuntimeDefault
-          {{- if and $workload $w.affinity }}
-          affinity:
-            {{- toYaml $w.affinity | nindent 12 }}
-          {{- end }}
-          containers:
-            - name: probe
-              image: "{{ $image.repository }}:{{ $image.tag }}"
-              imagePullPolicy: {{ $image.pullPolicy | default "IfNotPresent" }}
-              args: [{{ $function | quote }}]
-              env:
-                - {name: PERFPULSE_INSTALLATION, value: {{ $installation | quote }}}
-                - {name: PERFPULSE_PROBE, value: {{ $key | quote }}}
-                - {name: PERFPULSE_TIMEOUT, value: {{ $timeout | quote }}}
-                - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: {{ $.Values.otlp.endpoint | quote }}}
-                - {name: OTEL_EXPORTER_OTLP_TIMEOUT, value: {{ $.Values.otlp.timeoutSeconds | quote }}}
-                - {name: HOME, value: /tmp}  # the canfar client looks for ~/.canfar
-                {{- if hasKey $probe "session" }}
-                {{- $s := $probe.session | default dict }}
-                {{- if and $probe.image (not $s.image) }}
-                {{- fail (printf "probes.%s: set session.image too; the session runs sessionImage, not image" $key) }}
-                {{- end }}
-                {{- $sessionImage := merge (deepCopy ($s.image | default dict)) $.Values.sessionImage }}
-                - {name: PERFPULSE_SESSION_IMAGE, value: "{{ $sessionImage.repository }}:{{ $sessionImage.tag }}"}
-                - {name: PERFPULSE_SESSION_CORES, value: {{ $s.cores | default 1 | quote }}}
-                - {name: PERFPULSE_SESSION_RAM, value: {{ $s.ram | default 1 | quote }}}
-                - {name: PERFPULSE_SESSION_ENV, value: {{ $probe.env | default dict | toJson | quote }}}
-                {{- if $sessionImage.private }}
-                - {name: PERFPULSE_SESSION_PRIVATE, value: "1"}
-                {{- end }}
-                {{- end }}
-                {{- range $k, $v := $env }}
-                - {name: {{ $k }}, value: {{ $v | toString | quote }}}
-                {{- end }}
-                {{- if not $workload }}
-                {{- with $.Values.loginSecret }}
-                {{- range $name, $key := dict "PERFPULSE_USERNAME" "username" "PERFPULSE_PASSWORD" "password" "CANFAR_REGISTRY__USERNAME" "username" "CANFAR_REGISTRY__SECRET" "password" }}
-                - {name: {{ $name }}, valueFrom: {secretKeyRef: {name: {{ $.Values.loginSecret }}, key: {{ $key }}}}}
-                {{- end }}
-                {{- end }}
-                {{- end }}
-              {{- if and $.Values.authSecret (not $workload) }}
-              envFrom:
-                - secretRef:
-                    name: {{ $.Values.authSecret }}
-              {{- end }}
-              resources:
-                {{- toYaml ($probe.resources | default (ternary $w.resources $.Values.resources $workload)) | nindent 16 }}
-              securityContext:
-                allowPrivilegeEscalation: false
-                readOnlyRootFilesystem: true
-                capabilities:
-                  drop: [ALL]
-              volumeMounts:
-                - {name: scratch, mountPath: /scratch}
-                - {name: tmp, mountPath: /tmp}
-                {{- if and $workload $w.arcClaim }}
-                - {name: arc, mountPath: /arc, subPath: {{ $w.arcSubPath | quote }}}
-                {{- end }}
-          volumes:
-            - {name: scratch, emptyDir: {}}
-            - {name: tmp, emptyDir: {}}
-            {{- if and $workload $w.arcClaim }}
-            - name: arc
-              persistentVolumeClaim:
-                claimName: {{ $w.arcClaim }}
-            {{- end }}
+    {{- include "perfpulse.job" (merge (dict "test" false) $ctx) | nindent 4 }}
+---
+apiVersion: batch/v1
+kind: Job
+{{ include "perfpulse.job" (merge (dict "test" true) $ctx) }}
 {{- end }}
 {{- end }}
