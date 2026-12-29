@@ -1,12 +1,12 @@
 """Is user storage fast, and how full is it?
 
-``arc_scratch_copy`` and ``arc_usage`` run as session probes, so /arc and /scratch are the
-ones a user's session gets. ``vospace_listing`` runs in the CronJob.
+``arc_scratch_copy`` and ``arc_usage`` need /arc as a user's session mounts it: run them as
+workload or session probes. ``vospace_listing`` needs a token, which workload probes lack.
 
 Inputs (environment):
     VOSPACE_HOME_URL, VOSPACE_PROJECTS_URL: Storage API URLs to list, e.g.
-        ``https://ws-uv.canfar.net/arc/nodes/home/<user>``. The ``canfar`` client authenticates
-        (CANFAR_TOKEN, or the saved login).
+        ``https://ws-uv.canfar.net/arc/nodes/home/<user>``. Authenticated as in
+        ``perfpulse.sessions``.
     ARC_DIR: Writable directory on /arc for ``arc_scratch_copy``.
     SCRATCH_DIR: Scratch directory; default ``/scratch``.
     LARGE_FILE_BYTES: Size of the large copy; default 10**9 (the science team's 1 GB).
@@ -21,11 +21,11 @@ import time
 from pathlib import Path
 
 from perfpulse import perfpulse
+from perfpulse.probes import drop_cache, fresh, write_random
 from perfpulse.sessions import client
 
 _SMALL_FILES = 100
 _SMALL_BYTES = 1000
-_BLOCK = 1 << 20
 
 
 def _timed_get(http, url: str) -> float:
@@ -44,20 +44,9 @@ def vospace_listing() -> dict[str, float]:
     }
 
 
-def _drop_cache(path: Path) -> None:
-    """Ask the kernel to forget ``path``'s pages, so the next read comes from storage."""
-    if hasattr(os, "posix_fadvise"):
-        fd = os.open(path, os.O_RDONLY)
-        try:
-            os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
-        finally:
-            os.close(fd)
-
-
 def _copy(sources: list[Path], target: Path) -> float:
-    """Copy ``sources`` into ``target`` with every file fsynced; return the seconds taken."""
     for source in sources:
-        _drop_cache(source)
+        drop_cache(source)
     started = time.monotonic()
     for source in sources:
         destination = target / source.name
@@ -65,12 +54,6 @@ def _copy(sources: list[Path], target: Path) -> float:
         with destination.open("rb+") as handle:
             os.fsync(handle.fileno())
     return time.monotonic() - started
-
-
-def _fresh(path: Path) -> Path:
-    shutil.rmtree(path, ignore_errors=True)  # a dead run's leftovers go first
-    path.mkdir(parents=True)
-    return path
 
 
 @perfpulse
@@ -81,19 +64,16 @@ def arc_scratch_copy() -> dict[str, float]:
     scratch = Path(os.environ.get("SCRATCH_DIR", "/scratch")) / f"perfpulse-{probe}"
     large_bytes = int(os.environ.get("LARGE_FILE_BYTES", str(10**9)))
     try:
-        source = _fresh(scratch / "source")
+        source = fresh(scratch / "source")
         small = []
         for i in range(_SMALL_FILES):
             path = source / f"small-{i:03d}"
             path.write_bytes(os.urandom(_SMALL_BYTES))
             small.append(path)
         large = source / "large"
-        with large.open("wb") as handle:
-            block = os.urandom(_BLOCK)
-            for offset in range(0, large_bytes, _BLOCK):
-                handle.write(block[: large_bytes - offset])
-        on_arc = _fresh(arc)
-        back = _fresh(scratch / "back")
+        write_random(large, large_bytes)
+        on_arc = fresh(arc)
+        back = fresh(scratch / "back")
         values = {
             "small_to_arc_seconds": _copy(small, on_arc),
             "large_to_arc_seconds": _copy([large], on_arc),

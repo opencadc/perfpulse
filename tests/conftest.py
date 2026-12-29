@@ -9,8 +9,6 @@ from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import (
 
 
 class OtlpReceiver:
-    """A stdlib OTLP/HTTP endpoint that records each request and answers ``status``."""
-
     def __init__(self):
         self.status = 200
         self.requests: list[tuple[str, ExportMetricsServiceRequest]] = []

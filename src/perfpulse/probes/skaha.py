@@ -1,11 +1,10 @@
 """How long does a user wait for a session? Run this as a session probe.
 
-The CronJob launches a 1-core, 1 GiB headless session through Skaha with the ``canfar`` client
-(``session: {cores: 1, ram: 1}`` in the chart) and adds ``create_seconds``, ``done_seconds``
-and ``swept_sessions``. Inside the session this function adds ``start_seconds``.
+``perfpulse.sessions.in_session`` adds ``create_seconds``, ``done_seconds`` and
+``swept_sessions``; this function, inside the session, adds ``start_seconds``.
 
 Inputs (environment):
-    PERFPULSE_CREATED: Set by the CronJob side: epoch seconds just before the create call.
+    PERFPULSE_CREATED: Epoch seconds just before the create call, set by ``in_session``.
 """
 
 from __future__ import annotations

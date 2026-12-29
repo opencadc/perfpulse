@@ -32,11 +32,11 @@ type Series = dict[str, float]
 # Function names, keys and `<function>_<key>`. Nothing to escape under any OTLP translation.
 _NAME = re.compile(r"[a-z][a-z0-9]*(_[a-z0-9]+)*")
 
-# A key ends in a base unit (seconds, bytes, ratio, bytes_per_second) or a plural noun.
+# Last key tokens Prometheus naming forbids: type suffixes and non-base units.
 _BAD_LAST_TOKEN = frozenset(
     {"total", "count", "sum", "bucket", "created", "info"}  # Prometheus type suffixes
-    | {"ms", "us", "ns", "milliseconds", "minutes", "hours", "days"}  # non-base time
-    | {"kb", "mb", "gb", "tb", "kib", "mib", "gib", "tib", "percent", "pct"}  # non-base size
+    | {"ms", "us", "ns", "milliseconds", "minutes", "hours", "days"}  # use seconds
+    | {"kb", "mb", "gb", "tb", "kib", "mib", "gib", "tib", "percent", "pct"}  # bytes, ratio
 )
 
 _MARK = "__perfpulse__"
@@ -88,7 +88,6 @@ class _Failed:
 
 
 def _validate(function: str, returned: object) -> Series:
-    """Parse a probe's return value, all or nothing; raise TypeError/ValueError naming the key."""
     if not isinstance(returned, Mapping):
         raise TypeError(f"expected a mapping, got {type(returned).__name__}")
     out: Series = {}
@@ -213,7 +212,6 @@ def _supervise(fn: Probe, timeout: float, grace: float = _GRACE_SECONDS) -> _Ok 
 
 
 def _series(outcome: _Ok | _Failed) -> Series:
-    """Map one outcome to what Prometheus stores: the whole naming contract."""
     if isinstance(outcome, _Ok):
         return {
             **outcome.values,
@@ -268,7 +266,6 @@ def _log(**fields: object) -> None:
 
 
 def _resolve(reference: str) -> Probe | str:
-    """Return the decorated function ``module:function`` names, or why it cannot be used."""
     module_name, sep, function = reference.partition(":")
     if not sep or not module_name or not function:
         return "expected <module>:<function>"

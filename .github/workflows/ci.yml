@@ -38,8 +38,7 @@ jobs:
       - name: Test
         run: uv run pytest
 
-  # A real Prometheus receives one push, proving the stored names and labels and that no
-  # target_info is written. This is the contract the CANFAR dashboards read.
+  # The stored names and labels, and no target_info, are the contract CANFAR dashboards read.
   prometheus:
     runs-on: ubuntu-latest
     timeout-minutes: 10

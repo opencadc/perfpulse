@@ -102,7 +102,7 @@ jobs:
         run: |
           cosign sign --yes "${{ env.REGISTRY }}/${{ env.IMAGE }}@${{ steps.build.outputs.digest }}" --upload
       # Skaha launches only images.canfar.net images, a separate Harbor: copy the release there
-      # for session probes. Skipped until the repository has the CANFAR_HARBOR_* secrets.
+      # for session probes.
       - name: Copy image to images.canfar.net
         env:
           CANFAR_HARBOR_USERNAME: ${{ secrets.CANFAR_HARBOR_USERNAME }}
