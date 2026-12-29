@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.2.0](https://github.com/opencadc/perfpulse/compare/v0.1.24...v0.2.0) (2026-12-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* the k6 runner, both charts, the direct Kubernetes and Kueue surfaces, benchmark campaigns and the perfpulse dashboard are removed.
+
+### Features
+
+* **chart:** run every probe once under helm test ([2caec8d](https://github.com/opencadc/perfpulse/commit/2caec8d52213a31147745283f251ab2203b83aa5))
+* copy release images to images.canfar.net/skaha for sessions ([39449d3](https://github.com/opencadc/perfpulse/commit/39449d3fb2153f0c334e71660b3b5357c5c20160))
+* rewrite perfpulse as a Python OpenTelemetry probe runner ([#34](https://github.com/opencadc/perfpulse/issues/34)) ([c725b21](https://github.com/opencadc/perfpulse/commit/c725b212d5f90cb7e1c1bfb0c62748ec8df7a0a3))
+* run session probes through the canfar client ([8ea11f6](https://github.com/opencadc/perfpulse/commit/8ea11f64235142fe468bfe5175ac545d500a1895))
+* time session launches and run spot checks as cluster Jobs ([b315027](https://github.com/opencadc/perfpulse/commit/b3150275b7fbb86a27416c64164b5d06034b1adc))
+
+
+### Bug Fixes
+
+* **chart:** default image tag carries the v prefix ([3ea5c32](https://github.com/opencadc/perfpulse/commit/3ea5c32c913cff0e8f3a42889fdb7a2decd0ba75))
+* **chart:** launch sessions from a private images.canfar.net copy ([c4ea82f](https://github.com/opencadc/perfpulse/commit/c4ea82f3e467b19f4ac97e2ffcfaf27fdef1de98))
+* **chart:** pass the probe's grace to the runner ([d0338dc](https://github.com/opencadc/perfpulse/commit/d0338dc738293e87fc984a207b5ad897f7e295c3))
+
+
+### Documentation
+
+* add the observability work package ([d973682](https://github.com/opencadc/perfpulse/commit/d973682be6823233cc8748b01521d3d4a7f77cf3))
+
 ## [0.1.24](https://github.com/opencadc/perfpulse/compare/v0.1.23...v0.1.24) (2026-06-24)
 
 
