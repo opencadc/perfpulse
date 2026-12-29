@@ -190,6 +190,16 @@ kubectl -n canfar-system-production create secret generic perfpulse-login \
 helm upgrade --install perfpulse chart -n canfar-system-production -f values.yaml
 ```
 
+Validate the install by running every probe once, one after another:
+
+```bash
+helm test perfpulse -n canfar-system-production --timeout 20m
+```
+
+Each probe runs as `<key>-test`, with its own series and session name, so a test never touches
+the cron runs. A probe that fails but still reports passes: the test checks the wiring, not the
+platform. Keep `--timeout` above the slowest probe's `timeout` plus 90 s.
+
 Things to know:
 
 - `loginSecret` is traded for a token on every run, and the same pair is the registry
@@ -234,7 +244,7 @@ The CANFAR dashboards find launch probes by key: name them `session-launch` or
 ```bash
 uv sync
 uv run ruff check src tests && uv run ruff format --check src tests
-uv run pytest        # the chart tests need helm on PATH
+uv run pytest
 docker build -t perfpulse:dev .
 ```
 

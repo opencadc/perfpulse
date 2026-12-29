@@ -24,7 +24,7 @@ Single-context repo: read root `CONTEXT.md` and `docs/adr/` when present. See `d
 
 ## Learned Workspace Facts
 
-- Local verification: `uv run ruff check src tests && uv run pytest` (the chart tests need `helm` on `PATH`).
+- Local verification: `uv run ruff check src tests && uv run pytest`.
 - A probe is a `@perfpulse` function; the chart runs `perfpulse <module>:<function>` once per CronJob tick. Metric names are `<function>_<key>`; every series carries `job="<installation>/perfpulse"`; built-ins are `perfpulse_probe_success` and `perfpulse_probe_duration_seconds`.
 - The OTLP resource is exactly `service.namespace`, `service.name`, `service.instance.id` (built with `Resource(...)`, not `Resource.create`), so Prometheus writes no `target_info`. `MeterProvider.force_flush` returns True on a failed push, so `_push` calls the exporter directly.
 - The OTel SDK's after-fork hook for a live `MeterProvider` deadlocks a forked child. The runner forks before OTel is loaded; tests run `gc.collect()` before each test for the same reason.
