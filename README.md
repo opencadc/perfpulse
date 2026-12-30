@@ -251,11 +251,12 @@ docker build -t perfpulse:dev . && trivy image --ignore-unfixed --exit-code 1 pe
 
 Commits follow Conventional Commits, and a person merges every pull request.
 
-- **CI** builds the image on current Debian packages, runs the test suite inside it, and fails
+- **CI** builds the image, runs the test suite inside it, and fails
   if Trivy (Harbor's version) finds any vulnerability with a fix; ones with no fix don't block. It also
   pushes one run from the image to a real Prometheus to prove the metric contract.
 - **Nightly refresh** upgrades `uv.lock`, moves the base images to their current digests and
-  records the Debian packages a fresh build gets (`os-packages.txt`). When anything changed it
+  moves the Debian snapshot (`DEBIAN_SNAPSHOT` in the Dockerfile) to today when Trivy finds a
+  Debian fix the pinned one misses. When anything changed it
   opens or updates one `fix(deps): nightly refresh` pull request.
 - **release-please** opens a release PR from `main`. Merging it tags `vX.Y.Z`, and the release
   workflow pushes the multi-arch image by digest, tests and gates those exact bytes, then tags,

@@ -66,7 +66,6 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
-          no-cache-filters: runtime
           provenance: mode=max
           sbom: true
           cache-from: type=gha

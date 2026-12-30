@@ -35,12 +35,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PATH="/opt/venv/bin:$PATH" \
     PYTHONPATH=/probes
 
-# Build with --no-cache-filter runtime so dist-upgrade takes every Debian fix shipped since the
-# base digest. SWarp and cfitsio's imcopy are for perfpulse.probes.swarp. pip goes: nothing
-# installs at runtime, and its vendored packages carry their own CVEs.
-RUN apt-get update \
-    && apt-get dist-upgrade --yes \
-    && apt-get install --yes --no-install-recommends swarp libcfitsio-bin \
+# Debian packages come from one snapshot.debian.org date, so a build is reproducible and a Debian
+# fix is a one-line change; the nightly refresh moves the date. A snapshot's Release files expire
+# within days, hence no expiry check. SWarp and cfitsio's imcopy are for perfpulse.probes.swarp.
+# pip goes: nothing installs at runtime, and its vendored packages carry their own CVEs.
+ARG DEBIAN_SNAPSHOT=20261229T000000Z
+RUN apt-get update --snapshot "$DEBIAN_SNAPSHOT" -o Acquire::Check-Valid-Until=false \
+    && apt-get dist-upgrade --yes --snapshot "$DEBIAN_SNAPSHOT" \
+    && apt-get install --yes --no-install-recommends --snapshot "$DEBIAN_SNAPSHOT" swarp libcfitsio-bin \
     && rm -rf /var/lib/apt/lists/* \
     && python -m pip uninstall --yes pip \
     && rm -rf /usr/local/lib/python3*/ensurepip \

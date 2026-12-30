@@ -13,23 +13,24 @@ pushing the chart to Harbor's `/chartrepo` API, which Harbor no longer serves (H
 - **The gate is "no installable fix left unapplied".** `aquasecurity/trivy-action`, running the
   Trivy version Harbor runs with `ignore-unfixed`, fails the image on any vulnerability with a fix.
   Vulnerabilities with no fix are reported by Harbor, never gated.
-- **The image takes every Debian fix at build time**: `apt-get dist-upgrade` in the `runtime`
-  stage, built with `--no-cache-filter runtime`. pip is removed from the runtime.
+- **Debian packages come from one `snapshot.debian.org` date** (`DEBIAN_SNAPSHOT` in the
+  Dockerfile): the `runtime` stage runs `apt-get dist-upgrade` against it, so a build is
+  reproducible and a Debian fix is a one-line diff. pip is removed from the runtime.
 - **Tests run inside the image.** The `test` stage is the runtime image plus the dev group beside
   its venv. At release it is built on the pushed digest, so the tested bytes are the shipped ones.
 - **Nothing is tagged before the gate.** The release pushes by digest, tests and gates that
   digest, then tags, attests and signs it, copies it to `images.canfar.net`, and pushes the chart
   to `oci://images.opencadc.org/platform/charts`, signed by digest.
 - **A nightly workflow keeps one `fix(deps): nightly refresh` pull request** with the upgraded
-  `uv.lock`, current base digests and `os-packages.txt` (the Debian packages a fresh build gets,
-  which makes a Debian-only fix a reviewable diff). It dispatches CI itself, because pull requests
+  `uv.lock`, current base digests, and today's snapshot date when Trivy finds a Debian fix the
+  pinned date misses. It dispatches CI itself, because pull requests
   opened with `GITHUB_TOKEN` start no `pull_request` run. Dependabot keeps only action pins.
 - **A person merges** the refresh PR and the release PR. Nothing merges itself.
 
 ## Consequences
 
 - A Debian-only fix reaches a release after two merges: the refresh PR, then the release PR.
-- The OS layer depends on the build day as well as the commit; `os-packages.txt` and the SBOM
-  record what went in.
+- Trivy can name a Debian fix before Debian ships it; until it ships, the refresh moves the date
+  every night to no effect.
 - The SWarp stack (cfitsio, libcurl, Kerberos) carries most unfixable findings. Moving it to its
   own image is deferred.
