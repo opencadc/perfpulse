@@ -10,9 +10,9 @@ pushing the chart to Harbor's `/chartrepo` API, which Harbor no longer serves (H
 
 ## Decision
 
-- **The gate is "no installable fix left unapplied".** `scripts/pending-fixes.sh IMAGE` lists the
-  packages apt would upgrade and the Python packages Trivy (Harbor's version) knows a fix for, and
-  fails if there are any. Vulnerabilities with no fix are reported by Harbor, never gated.
+- **The gate is "no installable fix left unapplied".** `aquasecurity/trivy-action`, running the
+  Trivy version Harbor runs with `ignore-unfixed`, fails the image on any vulnerability with a fix.
+  Vulnerabilities with no fix are reported by Harbor, never gated.
 - **The image takes every Debian fix at build time**: `apt-get dist-upgrade` in the `runtime`
   stage, built with `--no-cache-filter runtime`. pip is removed from the runtime.
 - **Tests run inside the image.** The `test` stage is the runtime image plus the dev group beside

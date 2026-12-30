@@ -246,14 +246,13 @@ uv sync
 uv run ruff check src tests && uv run ruff format --check src tests
 uv run pytest
 docker build --target test -t perfpulse:test . && docker run --rm perfpulse:test
-docker build -t perfpulse:dev . && scripts/pending-fixes.sh perfpulse:dev
+docker build -t perfpulse:dev . && trivy image --ignore-unfixed --exit-code 1 perfpulse:dev
 ```
 
 Commits follow Conventional Commits, and a person merges every pull request.
 
 - **CI** builds the image on current Debian packages, runs the test suite inside it, and fails
-  if the image misses any fix it could have (`scripts/pending-fixes.sh`: apt judges Debian
-  packages, Trivy judges Python packages; vulnerabilities with no fix don't block). It also
+  if Trivy (Harbor's version) finds any vulnerability with a fix; ones with no fix don't block. It also
   pushes one run from the image to a real Prometheus to prove the metric contract.
 - **Nightly refresh** upgrades `uv.lock`, moves the base images to their current digests and
   records the Debian packages a fresh build gets (`os-packages.txt`). When anything changed it
