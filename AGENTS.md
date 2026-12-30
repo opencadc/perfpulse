@@ -24,7 +24,7 @@ Single-context repo: read root `CONTEXT.md` and `docs/adr/` when present. See `d
 
 ## Learned Workspace Facts
 
-- Local verification: `uv run ruff check src tests && uv run pytest`. CI runs the suite inside the built image (`docker build --target test`) and gates the image with `scripts/pending-fixes.sh`.
+- Local verification: `uv run ruff check src tests && uv run pytest`. CI runs the suite inside the built image (`docker build --target test`) and fails it on any vulnerability Trivy knows a fix for (`aquasecurity/trivy-action`, Trivy v0.69.3 like Harbor).
 - Release: a person merges the release-please PR; `cd.release.image.yml` pushes by digest, tests and gates that digest, then tags and signs it and pushes the signed chart to `oci://images.opencadc.org/platform/charts`. `refresh.yml` keeps one nightly `fix(deps)` PR with lock, base-digest and Debian (`os-packages.txt`) updates; Harbor dropped its ChartMuseum API (`/chartrepo` answers 405).
 - A probe is a `@perfpulse` function; the chart runs `perfpulse <module>:<function>` once per CronJob tick. Metric names are `<function>_<key>`; every series carries `job="<installation>/perfpulse"`; built-ins are `perfpulse_probe_success` and `perfpulse_probe_duration_seconds`.
 - The OTLP resource is exactly `service.namespace`, `service.name`, `service.instance.id` (built with `Resource(...)`, not `Resource.create`), so Prometheus writes no `target_info`. `MeterProvider.force_flush` returns True on a failed push, so `_push` calls the exporter directly.
