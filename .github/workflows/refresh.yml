@@ -1,0 +1,80 @@
+name: Nightly refresh
+
+# Keeps one pull request, `fix(deps): nightly refresh`, carrying every update the image can take:
+# newer locked Python packages, current base image digests, and the Debian package versions a
+# fresh build installs (os-packages.txt). Merging it releases a patch through release-please.
+on:
+  schedule:
+    - cron: "23 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BRANCH: auto/nightly-refresh
+
+jobs:
+  refresh:
+    if: github.repository == 'opencadc/perfpulse'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@8d3c67de8e2fe68ef647c8db1e6a09f647780f40 # v2.19.0
+        with:
+          egress-policy: audit
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+      - name: Upgrade the lock
+        run: uv lock --upgrade
+      - name: Move base images to their current digests
+        run: |
+          set -euo pipefail
+          grep -oE '^FROM [^ ]+@sha256:[0-9a-f]+' Dockerfile | cut -d' ' -f2 | sort -u | while read -r pinned; do
+            ref=${pinned%@*}
+            current=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -r .digest)
+            sed -i "s|${pinned}|${ref}@${current}|g" Dockerfile
+          done
+      - name: Record the Debian packages a fresh build installs
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 --no-cache-filter runtime -t perfpulse:refresh .
+          docker run --rm --entrypoint dpkg-query perfpulse:refresh -W -f '${Package} ${Version}\n' \
+            | sort > os-packages.txt
+      - name: Open or update the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ -z $(git status --porcelain) ]]; then
+            echo "Nothing to refresh."
+            exit 0
+          fi
+          git add -A
+          summary=$(git diff --cached --stat)
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -C "$BRANCH"
+          git commit -m "fix(deps): nightly refresh" -m "$summary"
+          git push --force origin "$BRANCH"
+          fence='```'
+          body="Updates the image can take, found on $(date -u +%F):
+
+          ${fence}
+          ${summary}
+          ${fence}
+
+          CI is started by the refresh workflow."
+          if gh pr view "$BRANCH" --json state -q .state 2>/dev/null | grep -q OPEN; then
+            gh pr edit "$BRANCH" --body "$body"
+          else
+            gh pr create --head "$BRANCH" --base main --title "fix(deps): nightly refresh" --body "$body"
+          fi
+          gh workflow run ci.yml --ref "$BRANCH"

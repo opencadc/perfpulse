@@ -245,11 +245,21 @@ The CANFAR dashboards find launch probes by key: name them `session-launch` or
 uv sync
 uv run ruff check src tests && uv run ruff format --check src tests
 uv run pytest
-docker build -t perfpulse:dev .
+docker build --target test -t perfpulse:test . && docker run --rm perfpulse:test
+docker build -t perfpulse:dev . && scripts/pending-fixes.sh perfpulse:dev
 ```
 
-Commits follow Conventional Commits. release-please opens a release PR from `main`; merging it
-tags `vX.Y.Z`, which builds, signs and pushes the multi-arch image to
-`images.opencadc.org/platform/perfpulse` and uploads the chart. CI also proves the metric
-contract against a real Prometheus. Dependabot sends one grouped update PR a week and
-security fixes as they appear.
+Commits follow Conventional Commits, and a person merges every pull request.
+
+- **CI** builds the image on current Debian packages, runs the test suite inside it, and fails
+  if the image misses any fix it could have (`scripts/pending-fixes.sh`: apt judges Debian
+  packages, Trivy judges Python packages; vulnerabilities with no fix don't block). It also
+  pushes one run from the image to a real Prometheus to prove the metric contract.
+- **Nightly refresh** upgrades `uv.lock`, moves the base images to their current digests and
+  records the Debian packages a fresh build gets (`os-packages.txt`). When anything changed it
+  opens or updates one `fix(deps): nightly refresh` pull request.
+- **release-please** opens a release PR from `main`. Merging it tags `vX.Y.Z`, and the release
+  workflow pushes the multi-arch image by digest, tests and gates those exact bytes, then tags,
+  attests and signs it, copies it to `images.canfar.net/skaha/perfpulse`, and pushes the signed
+  chart to `oci://images.opencadc.org/platform/charts/perfpulse`.
+- **Dependabot** only updates the GitHub Actions pins.

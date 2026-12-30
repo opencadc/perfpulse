@@ -5,6 +5,8 @@ on:
   push:
     branches:
       - main
+  # Dispatched by refresh.yml: pull requests opened with GITHUB_TOKEN start no pull_request run.
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -14,32 +16,7 @@ permissions:
   contents: read
 
 jobs:
-  check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Harden Runner
-        uses: step-security/harden-runner@8d3c67de8e2fe68ef647c8db1e6a09f647780f40 # v2.19.0
-        with:
-          egress-policy: audit
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v7
-      - name: Set up Helm
-        uses: azure/setup-helm@v5
-      - name: Install
-        run: uv sync --frozen
-      - name: Lint
-        run: |
-          uv run ruff check src tests
-          uv run ruff format --check src tests
-          helm lint chart --set installation=ci
-      - name: Test
-        run: uv run pytest
-
-  # The stored names and labels, and no target_info, are the contract CANFAR dashboards read.
-  prometheus:
+  lint:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -51,18 +28,46 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up uv
         uses: astral-sh/setup-uv@v7
+      - name: Set up Helm
+        uses: azure/setup-helm@v5
+      - name: Lint
+        run: |
+          uv run --frozen ruff check src tests
+          uv run --frozen ruff format --check src tests
+          helm lint chart --set installation=ci
+
+  # The image that would ship: built on today's Debian packages, tested from inside, gated on
+  # pending fixes, and proven against a real Prometheus.
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@8d3c67de8e2fe68ef647c8db1e6a09f647780f40 # v2.19.0
+        with:
+          egress-policy: audit
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build
+        run: |
+          docker build --no-cache-filter runtime --target test -t perfpulse:test .
+          docker build -t perfpulse:ci .
+      - name: Test inside the image
+        run: docker run --rm perfpulse:test
+      - name: Gate on pending fixes
+        run: scripts/pending-fixes.sh perfpulse:ci
       - name: Start Prometheus with the OTLP receiver
         run: |
           docker run -d --name prometheus -p 9090:9090 prom/prometheus:v3.16.0 \
             --config.file=/etc/prometheus/prometheus.yml --web.enable-otlp-receiver
           for _ in $(seq 30); do curl -sf localhost:9090/-/ready && break; sleep 1; done
-      - name: Push one run
-        env:
-          PERFPULSE_INSTALLATION: ci
-          PERFPULSE_PROBE: cpu
-          CPU_BENCHMARK_BYTES: "16777216"
-          OTEL_EXPORTER_OTLP_ENDPOINT: http://localhost:9090/api/v1/otlp
-        run: uv run --frozen perfpulse perfpulse.probes.node:cpu_benchmark
+      - name: Push one run from the image
+        run: |
+          docker run --rm --network host \
+            -e PERFPULSE_INSTALLATION=ci -e PERFPULSE_PROBE=cpu -e CPU_BENCHMARK_BYTES=16777216 \
+            -e OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:9090/api/v1/otlp \
+            perfpulse:ci perfpulse.probes.node:cpu_benchmark
+      # The stored names and labels, and no target_info, are the contract CANFAR dashboards read.
       - name: Query what Prometheus stored
         run: |
           set -euo pipefail
@@ -73,19 +78,3 @@ jobs:
           test "$(count 'perfpulse_probe_success{job="ci/perfpulse",instance="cpu"} == 1')" = 1
           test "$(count 'perfpulse_probe_duration_seconds{job="ci/perfpulse"}')" = 1
           test "$(count 'target_info{job="ci/perfpulse"}')" = 0
-
-  container-build:
-    runs-on: ubuntu-latest
-    needs: check
-    timeout-minutes: 15
-    steps:
-      - name: Harden Runner
-        uses: step-security/harden-runner@8d3c67de8e2fe68ef647c8db1e6a09f647780f40 # v2.19.0
-        with:
-          egress-policy: audit
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Build image
-        run: docker build -t perfpulse:ci .
-      - name: Dry-run a probe in the image
-        run: docker run --rm -e CPU_BENCHMARK_BYTES=1048576 perfpulse:ci perfpulse.probes.node:cpu_benchmark --dry-run
