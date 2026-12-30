@@ -1,8 +1,8 @@
 name: Nightly refresh
 
 # Keeps one pull request, `fix(deps): nightly refresh`, carrying every update the image can take:
-# newer locked Python packages, current base image digests, and the Debian package versions a
-# fresh build installs (os-packages.txt). Merging it releases a patch through release-please.
+# newer locked Python packages, current base image digests, and today's Debian snapshot when the
+# pinned one misses a fix. Merging it releases a patch through release-please.
 on:
   schedule:
     - cron: "23 7 * * *"
@@ -42,12 +42,21 @@ jobs:
             current=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -r .digest)
             sed -i "s|${pinned}|${ref}@${current}|g" Dockerfile
           done
-      - name: Record the Debian packages a fresh build installs
-        run: |
-          set -euo pipefail
-          docker build --platform linux/amd64 --no-cache-filter runtime -t perfpulse:refresh .
-          docker run --rm --entrypoint dpkg-query perfpulse:refresh -W -f '${Package} ${Version}\n' \
-            | sort > os-packages.txt
+      - name: Build at the pinned Debian snapshot
+        run: docker build --platform linux/amd64 -t perfpulse:refresh .
+      - name: Look for Debian fixes the snapshot misses
+        id: debian
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: perfpulse:refresh
+          version: v0.69.3
+          vuln-type: os
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Move the Debian snapshot to today
+        if: steps.debian.outcome == 'failure'
+        run: sed -i "s/^ARG DEBIAN_SNAPSHOT=.*/ARG DEBIAN_SNAPSHOT=$(date -u +%Y%m%dT000000Z)/" Dockerfile
       - name: Open or update the pull request
         env:
           GH_TOKEN: ${{ github.token }}
