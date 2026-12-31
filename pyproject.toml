@@ -41,10 +41,6 @@ src = ["src", "tests"]
 extend-select = [
     "D",
 ]
-ignore = [
-    "D203",
-    "D213",
-]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["D", "BLE001", "S110", "PIE807"]  # tests build misbehaving probes on purpose

@@ -5,6 +5,8 @@
 {{- $test := .test }}
 {{- $installation := $root.Values.installation }}
 {{- $grace := 20 -}}
+{{- $deadlineSlack := 90 }}
+{{- $terminationSlack := 15 }}
 {{- $timeout := int ($probe.timeout | default 300) }}
 {{- $workload := $probe.workload | default false }}
 {{- $w := $root.Values.workload }}
@@ -26,7 +28,7 @@ metadata:
     {{- end }}
 spec:
   backoffLimit: 0
-  activeDeadlineSeconds: {{ add $timeout 90 }}
+  activeDeadlineSeconds: {{ add $timeout $deadlineSlack }}
   ttlSecondsAfterFinished: 3600
   template:
     metadata:
@@ -35,7 +37,7 @@ spec:
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false
-      terminationGracePeriodSeconds: {{ add $grace $root.Values.otlp.timeoutSeconds 15 }}
+      terminationGracePeriodSeconds: {{ add $grace $root.Values.otlp.timeoutSeconds $terminationSlack }}
       securityContext:
         runAsNonRoot: true
         runAsUser: {{ ternary $w.runAsUser 65532 $workload }}
@@ -51,7 +53,7 @@ spec:
           image: "{{ $image.repository }}:{{ $image.tag }}"
           imagePullPolicy: {{ $image.pullPolicy | default "IfNotPresent" }}
           {{- if $test }}
-          command: [sh, -c, 'perfpulse "$0"; [ $? -le 1 ]', {{ $probe.function | quote }}]
+          command: [sh, -c, 'perfpulse "$0" || [ $? -eq 1 ]', {{ $probe.function | quote }}]
           {{- else }}
           args: [{{ $probe.function | quote }}]
           {{- end }}

@@ -23,6 +23,7 @@ from perfpulse import perfpulse
 from perfpulse.probes import fresh
 
 MEFS = ("2761252p", "2761749p", "2761750p", "2761763p")
+FIRST_CCD_EXTENSION = 1
 CCDS = (
     *(("2761252p", c) for c in (0, 9, 36)),
     *(("2761749p", c) for c in (0, 9, 36)),
@@ -38,7 +39,8 @@ def _run(work: Path, *command: str) -> None:
 
 
 def _imcopy(work: Path, mef: str, ccd: int, suffix: str) -> None:
-    _run(work, "imcopy", f"{mef}{suffix}.fits.fz[{ccd + 1}]", f"{mef}{ccd:02d}{suffix}.fits")
+    extension = ccd + FIRST_CCD_EXTENSION
+    _run(work, "imcopy", f"{mef}{suffix}.fits.fz[{extension}]", f"{mef}{ccd:02d}{suffix}.fits")
 
 
 @perfpulse

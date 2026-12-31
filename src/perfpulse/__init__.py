@@ -10,6 +10,7 @@ loops, sleeps between runs or keeps state.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib
 import inspect
 import json
@@ -29,12 +30,17 @@ __all__ = ["perfpulse"]
 type Probe = Callable[[], Mapping[str, int | float]]
 type Series = dict[str, float]
 
-_NAME = re.compile(r"[a-z][a-z0-9]*(_[a-z0-9]+)*")
+_ESCAPE_FREE_METRIC_NAME = re.compile(r"[a-z][a-z0-9]*(_[a-z0-9]+)*")
 
-_BAD_LAST_TOKEN = frozenset(
-    {"total", "count", "sum", "bucket", "created", "info"}
-    | {"ms", "us", "ns", "milliseconds", "minutes", "hours", "days"}
-    | {"kb", "mb", "gb", "tb", "kib", "mib", "gib", "tib", "percent", "pct"}
+_PROMETHEUS_TYPE_SUFFIXES = frozenset({"total", "count", "sum", "bucket", "created", "info"})
+_TIME_UNITS_OTHER_THAN_SECONDS = frozenset(
+    {"ms", "us", "ns", "milliseconds", "minutes", "hours", "days"}
+)
+_UNITS_OTHER_THAN_BYTES_OR_RATIO = frozenset(
+    {"kb", "mb", "gb", "tb", "kib", "mib", "gib", "tib", "percent", "pct"}
+)
+_BAD_LAST_TOKEN = (
+    _PROMETHEUS_TYPE_SUFFIXES | _TIME_UNITS_OTHER_THAN_SECONDS | _UNITS_OTHER_THAN_BYTES_OR_RATIO
 )
 
 _MARK = "__perfpulse__"
@@ -64,8 +70,8 @@ def perfpulse(fn: Probe) -> Probe:
     if inspect.iscoroutinefunction(fn) or inspect.isasyncgenfunction(fn):
         raise TypeError(f"probe {fn.__name__!r} must not be async")
     name = fn.__name__
-    if not _NAME.fullmatch(name):
-        raise ValueError(f"probe name {name!r} must match {_NAME.pattern}")
+    if not _ESCAPE_FREE_METRIC_NAME.fullmatch(name):
+        raise ValueError(f"probe name {name!r} must match {_ESCAPE_FREE_METRIC_NAME.pattern}")
     if name.startswith("perfpulse"):
         raise ValueError(f"probe name {name!r} must not start with 'perfpulse'")
     setattr(fn, _MARK, True)
@@ -90,8 +96,8 @@ def _validate(function: str, returned: object) -> Series:
         raise TypeError(f"expected a mapping, got {type(returned).__name__}")
     out: Series = {}
     for key, value in returned.items():
-        if not isinstance(key, str) or not _NAME.fullmatch(key):
-            raise ValueError(f"key {key!r} must match {_NAME.pattern}")
+        if not isinstance(key, str) or not _ESCAPE_FREE_METRIC_NAME.fullmatch(key):
+            raise ValueError(f"key {key!r} must match {_ESCAPE_FREE_METRIC_NAME.pattern}")
         if key.rsplit("_", 1)[-1] in _BAD_LAST_TOKEN:
             raise ValueError(f"key {key!r} ends in a type suffix or a non-base unit")
         if isinstance(value, bool) or not isinstance(value, int | float):
@@ -122,10 +128,19 @@ def _raise_parent_term(signum: int, frame: object) -> None:
     raise _ParentTerm
 
 
-def _child(fn: Probe, writer) -> None:
-    signal.signal(signal.SIGTERM, _raise_deadline)
-    signal.signal(signal.SIGINT, signal.SIG_DFL)
+def _hold_sigterm() -> None:
+    """Block SIGTERM across the fork, so neither process takes one before its own handler."""
+    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+
+
+def _release_sigterm(handler) -> None:
+    signal.signal(signal.SIGTERM, handler)
     signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
+
+
+def _child(fn: Probe, writer) -> None:
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    _release_sigterm(_raise_deadline)
     try:
         try:
             returned = fn()
@@ -140,12 +155,40 @@ def _child(fn: Probe, writer) -> None:
                 message = ("bad_return", str(error))
         writer.send(message)
     except _Deadline:
-        try:
+        with contextlib.suppress(BaseException):
             writer.send(("timeout", "deadline reached while reporting"))
-        except BaseException:  # noqa: BLE001, S110 - the parent reports the timeout anyway
-            pass
     finally:
         writer.close()
+
+
+def _report_or_parent_timeout(
+    child, reader, timeout: float, grace: float
+) -> tuple[str, object] | None:
+    """Return the child's report, or the parent's own timeout if ``timeout`` passes first.
+
+    The verdict is the parent's: a probe can swallow ``_Deadline`` and never report its timeout.
+    """
+    try:
+        ready = reader.poll(timeout)
+    except _ParentTerm:
+        ready = False
+    timed_out = not ready
+    if timed_out:
+        child.terminate()
+        try:
+            ready = reader.poll(grace)
+        except _ParentTerm:
+            ready = False
+        if not ready:
+            child.kill()
+    try:
+        message = reader.recv() if ready else None
+    except (EOFError, OSError, _ParentTerm):
+        message = None
+    child.join()
+    if timed_out:
+        return ("timeout", f"exceeded {timeout}s (child exit {child.exitcode})")
+    return message
 
 
 def _supervise(fn: Probe, timeout: float, grace: float = _GRACE_SECONDS) -> _Ok | _Failed:
@@ -159,46 +202,24 @@ def _supervise(fn: Probe, timeout: float, grace: float = _GRACE_SECONDS) -> _Ok 
     reader, writer = ctx.Pipe(duplex=False)
     started = time.monotonic()
     previous = signal.getsignal(signal.SIGTERM)
-    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+    _hold_sigterm()
     try:
         child = ctx.Process(target=_child, args=(fn, writer), daemon=True)
         child.start()
-        signal.signal(signal.SIGTERM, _raise_parent_term)
     except Exception as error:  # noqa: BLE001
-        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
+        _release_sigterm(previous)
         return _Failed("crashed", f"could not start child: {error}", time.monotonic() - started)
     finally:
         writer.close()  # or EOF never arrives when the child dies, and a crash looks like a timeout
-    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
+    _release_sigterm(_raise_parent_term)
 
-    timed_out = False
-    message = None
     try:
-        try:
-            ready = reader.poll(timeout)
-        except _ParentTerm:
-            ready = False
-        if not ready:
-            timed_out = True
-            child.terminate()
-            try:
-                ready = reader.poll(grace)
-            except _ParentTerm:
-                ready = False
-            if not ready:
-                child.kill()
-        try:
-            message = reader.recv() if ready else None
-        except (EOFError, OSError, _ParentTerm):
-            message = None
-        child.join()
+        message = _report_or_parent_timeout(child, reader, timeout, grace)
     finally:
         signal.signal(signal.SIGTERM, previous)
         reader.close()
     seconds = time.monotonic() - started
 
-    if timed_out:
-        return _Failed("timeout", f"exceeded {timeout}s (child exit {child.exitcode})", seconds)
     if message is None:
         return _Failed("crashed", f"child exited with {child.exitcode} without reporting", seconds)
     kind, payload = message

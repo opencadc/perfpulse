@@ -20,6 +20,8 @@ COPY src ./src
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-editable
 
+FROM builder AS test-deps
+
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv export --frozen --only-group dev --no-emit-project --no-hashes --output-file /tmp/dev.txt \
     && uv pip install --python /opt/venv/bin/python --target /opt/test --requirement /tmp/dev.txt
@@ -31,6 +33,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PATH="/opt/venv/bin:$PATH" \
     PYTHONPATH=/probes
 
+RUN python -m pip uninstall --yes pip \
+    && rm -rf /usr/local/lib/python3*/ensurepip
+
 # renovate: datasource=custom.debian-snapshot depName=debian-security versioning=regex:^(?<major>\d{8})T(?<minor>\d{6})Z$
 ARG DEBIAN_SNAPSHOT=20261229T000000Z
 # A snapshot's Release files expire within days, hence no expiry check.
@@ -38,8 +43,6 @@ RUN apt-get update --snapshot "$DEBIAN_SNAPSHOT" -o Acquire::Check-Valid-Until=f
     && apt-get dist-upgrade --yes --snapshot "$DEBIAN_SNAPSHOT" \
     && apt-get install --yes --no-install-recommends --snapshot "$DEBIAN_SNAPSHOT" swarp libcfitsio-bin \
     && rm -rf /var/lib/apt/lists/* \
-    && python -m pip uninstall --yes pip \
-    && rm -rf /usr/local/lib/python3*/ensurepip \
     && groupadd --system --gid 65532 perfpulse \
     && useradd --system --uid 65532 --gid perfpulse --home-dir /nonexistent --shell /usr/sbin/nologin perfpulse \
     && mkdir /probes
@@ -52,7 +55,7 @@ ENTRYPOINT ["perfpulse"]
 
 FROM runtime AS test
 
-COPY --from=builder /opt/test /opt/test
+COPY --from=test-deps /opt/test /opt/test
 WORKDIR /tmp/work
 COPY pyproject.toml ./
 COPY tests ./tests
