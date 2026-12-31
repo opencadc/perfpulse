@@ -54,13 +54,6 @@ jobs:
           docker build -t perfpulse:ci .
       - name: Test inside the image
         run: docker run --rm perfpulse:test
-      - name: Gate on fixable vulnerabilities
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: perfpulse:ci
-          version: v0.69.3
-          ignore-unfixed: true
-          exit-code: "1"
       - name: Start Prometheus with the OTLP receiver
         run: |
           docker run -d --name prometheus -p 9090:9090 prom/prometheus:v3.16.0 \

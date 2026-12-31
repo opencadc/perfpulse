@@ -36,9 +36,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONPATH=/probes
 
 # Debian packages come from one snapshot.debian.org date, so a build is reproducible and a Debian
-# fix is a one-line change; the nightly refresh moves the date. A snapshot's Release files expire
+# fix is a one-line change; Renovate moves the date. A snapshot's Release files expire
 # within days, hence no expiry check. SWarp and cfitsio's imcopy are for perfpulse.probes.swarp.
 # pip goes: nothing installs at runtime, and its vendored packages carry their own CVEs.
+# renovate: datasource=custom.debian-snapshot depName=debian-security versioning=regex:^(?<major>\d{8})T(?<minor>\d{6})Z$
 ARG DEBIAN_SNAPSHOT=20261229T000000Z
 RUN apt-get update --snapshot "$DEBIAN_SNAPSHOT" -o Acquire::Check-Valid-Until=false \
     && apt-get dist-upgrade --yes --snapshot "$DEBIAN_SNAPSHOT" \

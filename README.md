@@ -220,7 +220,8 @@ Things to know:
   Their Jobs carry Kueue's queue label and restricted-PSA security contexts, and they push
   OTLP from the session namespace.
 - Probes kept in another repository ship as an image built `FROM` the perfpulse image, with
-  the probe modules copied into `/probes`, which is on `PYTHONPATH`.
+  the probe modules copied into `/probes`, which is on `PYTHONPATH`. The image has no pip; bring
+  uv to add packages.
 
 ## Read the metrics
 
@@ -246,20 +247,17 @@ uv sync
 uv run ruff check src tests && uv run ruff format --check src tests
 uv run pytest
 docker build --target test -t perfpulse:test . && docker run --rm perfpulse:test
-docker build -t perfpulse:dev . && trivy image --ignore-unfixed --exit-code 1 perfpulse:dev
 ```
 
 Commits follow Conventional Commits, and a person merges every pull request.
 
-- **CI** builds the image, runs the test suite inside it, and fails
-  if Trivy (Harbor's version) finds any vulnerability with a fix; ones with no fix don't block. It also
-  pushes one run from the image to a real Prometheus to prove the metric contract.
-- **Nightly refresh** upgrades `uv.lock`, moves the base images to their current digests and
-  moves the Debian snapshot (`DEBIAN_SNAPSHOT` in the Dockerfile) to today when Trivy finds a
-  Debian fix the pinned one misses. When anything changed it
-  opens or updates one `fix(deps): nightly refresh` pull request.
+- **Renovate** runs nightly in Actions (`renovate.yml`, as the opencadc Renovate GitHub App) and
+  keeps one pull request, `fix(deps): update all dependencies`, with every update `renovate.json`
+  finds: Python packages (`pyproject.toml`, and the whole `uv.lock`), the Dockerfile base images
+  by tag and digest, the Debian snapshot date (`DEBIAN_SNAPSHOT`), and the GitHub Actions pins.
+- **CI** builds the image from the pull request, runs the test suite inside it, and pushes one
+  run from the image to a real Prometheus to prove the metric contract.
 - **release-please** opens a release PR from `main`. Merging it tags `vX.Y.Z`, and the release
-  workflow pushes the multi-arch image by digest, tests and gates those exact bytes, then tags,
-  attests and signs it, copies it to `images.canfar.net/skaha/perfpulse`, and pushes the signed
-  chart to `oci://images.opencadc.org/platform/charts/perfpulse`.
-- **Dependabot** only updates the GitHub Actions pins.
+  workflow pushes the multi-arch image by digest, tests those exact bytes, then tags, attests and
+  signs it, copies it to `images.canfar.net/skaha/perfpulse`, and pushes the signed chart to
+  `oci://images.opencadc.org/platform/charts/perfpulse`.

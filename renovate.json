@@ -1,0 +1,39 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests", ":semanticCommitTypeAll(fix)"],
+  "enabledManagers": ["dockerfile", "github-actions", "pep621", "custom.regex"],
+  "labels": ["dependencies"],
+  "separateMajorMinor": false,
+  "separateMultipleMajor": false,
+  "packageRules": [
+    {
+      "description": "One pull request carries every update; CI tests it inside the rebuilt image.",
+      "matchPackageNames": ["*"],
+      "groupName": "all dependencies",
+      "groupSlug": "all"
+    }
+  ],
+  "postUpgradeTasks": {
+    "description": "Lock file maintenance cannot share a branch with other updates, so the one branch upgrades the whole lock itself.",
+    "commands": ["uv lock --upgrade"],
+    "installTools": { "uv": {} },
+    "fileFilters": ["uv.lock"],
+    "executionMode": "branch"
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Dockerfile ARG pins preceded by # renovate: datasource=... depName=...",
+      "managerFilePatterns": ["/(^|/)Dockerfile$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: versioning=(?<versioning>\\S+))?\\s*\\nARG [A-Z0-9_]+=(?<currentValue>\\S+)"
+      ]
+    }
+  ],
+  "customDatasources": {
+    "debian-snapshot": {
+      "defaultRegistryUrlTemplate": "https://snapshot.debian.org/mr/timestamp/",
+      "transformTemplates": ["{\"releases\": $map(result.`debian-security`, function($t) { {\"version\": $t} })}"]
+    }
+  }
+}
