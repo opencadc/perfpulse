@@ -29,14 +29,12 @@ __all__ = ["perfpulse"]
 type Probe = Callable[[], Mapping[str, int | float]]
 type Series = dict[str, float]
 
-# Function names, keys and `<function>_<key>`. Nothing to escape under any OTLP translation.
 _NAME = re.compile(r"[a-z][a-z0-9]*(_[a-z0-9]+)*")
 
-# Last key tokens Prometheus naming forbids: type suffixes and non-base units.
 _BAD_LAST_TOKEN = frozenset(
-    {"total", "count", "sum", "bucket", "created", "info"}  # Prometheus type suffixes
-    | {"ms", "us", "ns", "milliseconds", "minutes", "hours", "days"}  # use seconds
-    | {"kb", "mb", "gb", "tb", "kib", "mib", "gib", "tib", "percent", "pct"}  # bytes, ratio
+    {"total", "count", "sum", "bucket", "created", "info"}
+    | {"ms", "us", "ns", "milliseconds", "minutes", "hours", "days"}
+    | {"kb", "mb", "gb", "tb", "kib", "mib", "gib", "tib", "percent", "pct"}
 )
 
 _MARK = "__perfpulse__"
@@ -125,7 +123,6 @@ def _raise_parent_term(signum: int, frame: object) -> None:
 
 
 def _child(fn: Probe, writer) -> None:
-    # SIGTERM is blocked across fork (see _supervise): install the handler, then unblock.
     signal.signal(signal.SIGTERM, _raise_deadline)
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
@@ -182,7 +179,6 @@ def _supervise(fn: Probe, timeout: float, grace: float = _GRACE_SECONDS) -> _Ok 
         except _ParentTerm:
             ready = False
         if not ready:
-            # The parent decides "timeout": a probe that swallows BaseException never reports.
             timed_out = True
             child.terminate()
             try:

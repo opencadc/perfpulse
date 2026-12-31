@@ -277,7 +277,6 @@ def _builtin_probes():
 
 
 def test_no_probe_name_is_a_prefix_of_another():
-    """`arc` + `copy_seconds` and `arc_copy` + `seconds` would both write `arc_copy_seconds`."""
     names = sorted(_builtin_probes())
     assert len(names) == len(set(names)) == 7
     for a in names:

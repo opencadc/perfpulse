@@ -1,8 +1,5 @@
 name: "CD: Release Please"
 
-# release-please creates tags with GITHUB_TOKEN. The repository_dispatch step
-# starts the image workflow because GITHUB_TOKEN-created tags do not reliably
-# trigger push.tag workflows.
 on:
   push:
     branches:
@@ -42,6 +39,7 @@ jobs:
           echo "major=${{ steps.release-please.outputs.major }}"
           echo "minor=${{ steps.release-please.outputs.minor }}"
           echo "patch=${{ steps.release-please.outputs.patch }}"
+      # A tag created with GITHUB_TOKEN starts no workflow run; repository_dispatch always does.
       - name: Dispatch release image build
         if: steps['release-please'].outputs.release_created == 'true'
         uses: peter-evans/repository-dispatch@3f40440ec41d4ddbb8d5547227de8c83cd0ca85d # v4.0.2

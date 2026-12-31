@@ -7,7 +7,6 @@
   "separateMultipleMajor": false,
   "packageRules": [
     {
-      "description": "One pull request carries every update; CI tests it inside the rebuilt image.",
       "matchPackageNames": ["*"],
       "groupName": "all dependencies",
       "groupSlug": "all"
@@ -23,7 +22,6 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "Dockerfile ARG pins preceded by # renovate: datasource=... depName=...",
       "managerFilePatterns": ["/(^|/)Dockerfile$/"],
       "matchStrings": [
         "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: versioning=(?<versioning>\\S+))?\\s*\\nARG [A-Z0-9_]+=(?<currentValue>\\S+)"

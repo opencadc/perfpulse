@@ -143,7 +143,7 @@ def in_session(fn: Callable[[], Any], reference: str) -> Callable[[], dict[str, 
         env = {
             "PERFPULSE_PROBE": probe,
             "PERFPULSE_TIMEOUT": os.environ.get("PERFPULSE_TIMEOUT", "300"),
-            "PERFPULSE_SESSION_CORES": cores,  # probes size their threads to the session
+            "PERFPULSE_SESSION_CORES": cores,
             **json.loads(os.environ.get("PERFPULSE_SESSION_ENV", "{}")),
         }
         swept = sweep(session, name)

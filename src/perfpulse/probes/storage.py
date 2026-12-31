@@ -87,7 +87,6 @@ def arc_scratch_copy() -> dict[str, float]:
 
 
 def _rstat(path: Path, name: str) -> int:
-    """Read a CephFS recursive statistic (``ceph.dir.rbytes``, ``ceph.dir.rfiles``)."""
     return int(os.getxattr(path, name))
 
 
