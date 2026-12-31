@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.1](https://github.com/opencadc/perfpulse/compare/v0.2.0...v0.2.1) (2026-12-31)
+
+
+### Features
+
+* gate releases on pending fixes and refresh dependencies nightly ([e5f9367](https://github.com/opencadc/perfpulse/commit/e5f9367d3f47d732956bb8c32d6e3d54d70da8c1))
+
+
+### Bug Fixes
+
+* **ci:** commit only uv.lock and the Dockerfile in the nightly refresh ([e1fc568](https://github.com/opencadc/perfpulse/commit/e1fc568aac7aa5f31f1e4bc76600f67df8e2ec8a))
+* **deps:** nightly refresh ([12293c1](https://github.com/opencadc/perfpulse/commit/12293c1c00c2c505f14a8d09a13a4606ecfa49c4))
+
 ## [0.2.0](https://github.com/opencadc/perfpulse/compare/v0.1.24...v0.2.0) (2026-12-29)
 
 

@@ -7,7 +7,7 @@ installation: ""
 
 image:
   repository: images.opencadc.org/platform/perfpulse
-  tag: v0.2.0 # x-release-please-version
+  tag: v0.2.1 # x-release-please-version
   pullPolicy: IfNotPresent
 
 # -- Image session probes run in. Skaha launches only images.canfar.net images, a separate
@@ -16,7 +16,7 @@ image:
 # with the loginSecret credential.
 sessionImage:
   repository: images.canfar.net/skaha/perfpulse
-  tag: v0.2.0 # x-release-please-version
+  tag: v0.2.1 # x-release-please-version
   # -- Send a registry credential with the launch, for an image Skaha doesn't know or a private
   # Harbor project. Needs loginSecret, which supplies CANFAR_REGISTRY__USERNAME and __SECRET.
   private: true
