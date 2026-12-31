@@ -23,7 +23,7 @@ CANFAR installations with findable key indicators. Implementation: [`src/perfpul
   - Its hardest parts exist to work around those push semantics: the cron gate, a service
     name per run, layered timeouts.
   - It probes only staging Skaha.
-  - Must survive the rewrite: the Skaha HTTP contract (ADR-0004) and "a launched session is
+  - Must survive the rewrite: the Skaha HTTP contract and "a launched session is
     always deleted".
 - **The dashboards** are 11 dashboards, 195 panels, no landing page, many duplicates, and
   wrong storage totals.
@@ -219,7 +219,7 @@ A prototype migrated Drilldown and Services, and the lint passes on both.
   `response_body`;
 - its dashboard and ADRs 0001–0003, 0005 and 0006.
 
-ADR-0004's Skaha contract moves into `perfpulse/probes/skaha.py`. Create requests send
+The Skaha contract moves into `perfpulse/probes/skaha.py`. Create requests send
 `Content-Type: application/x-www-form-urlencoded`, and the session id comes back as plain
 text.
 

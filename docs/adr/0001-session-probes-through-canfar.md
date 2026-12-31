@@ -24,7 +24,7 @@ account's 3 sessions, and makes every check depend on Harbor pull access for tha
   time the CronJob took just before the create call.
 - **Spot checks skip Skaha.** /arc, /scratch, CPU, disk and SWarp checks are **workload
   probes**: CronJobs in the session namespace with the LocalQueue label, the session pods'
-  node affinity and the /arc claim and `subPath`, every 15 to 30 minutes.
+  node affinity and the /arc claim and `subPath`, each on its own schedule.
 - **Names and cleanup:** each probe key names its session `perfpulse-<probe key>`. Before
   creating, the probe deletes any session of its user with that name. It deletes its own
   session in `finally`. A run killed before cleanup leaks at most one session, which the next
