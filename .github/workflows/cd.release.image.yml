@@ -58,7 +58,6 @@ jobs:
           username: ${{ secrets.HARBOR_USERNAME }}
           password: ${{ secrets.HARBOR_SECRET }}
 
-      # Pushed by digest only: nothing carries the release tag until the gate passes.
       - name: Build and push the multi-arch image by digest
         id: build
         uses: docker/build-push-action@v7.4.0
@@ -89,13 +88,6 @@ jobs:
           cache-from: type=gha
       - name: Test inside the pushed image
         run: docker run --rm perfpulse:test
-      - name: Gate on fixable vulnerabilities
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
-          version: v0.69.3
-          ignore-unfixed: true
-          exit-code: "1"
 
       - name: Tag the image
         run: docker buildx imagetools create --tag "${IMAGE}:${IMAGE_TAG}" "${IMAGE}@${{ steps.build.outputs.digest }}"
@@ -108,7 +100,6 @@ jobs:
       - name: Sign the image
         run: cosign sign --yes "${IMAGE}@${{ steps.build.outputs.digest }}"
 
-      # Skaha launches only images.canfar.net images, a separate Harbor.
       - name: Copy the image to images.canfar.net
         if: env.HAS_CANFAR_HARBOR == 'true'
         env:

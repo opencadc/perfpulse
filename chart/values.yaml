@@ -1,6 +1,3 @@
-# perfpulse: one release per CANFAR installation, installed in that installation's system
-# namespace. Each entry under `probes` becomes one CronJob that runs one probe once per tick.
-
 # -- Required. Installation id: the Skaha release name, e.g. canfar-skaha-prod. Becomes
 # service.namespace, so every series lands in job="<installation>/perfpulse".
 installation: ""
@@ -82,22 +79,3 @@ workload:
 #   image     {repository, tag} override, for probes built FROM perfpulse elsewhere
 #   resources override
 probes: {}
-# Example:
-#   session-launch:
-#     function: perfpulse.probes.skaha:session_launch
-#     schedule: "*/15 * * * *"
-#     timeout: 900
-#     session: {cores: 1, ram: 1}
-#   arc-copy:
-#     function: perfpulse.probes.storage:arc_scratch_copy
-#     schedule: "7,37 * * * *"
-#     timeout: 1200
-#     workload: true
-#     env: {ARC_DIR: /arc/home/<probe user>/perfpulse}
-#   swarp:
-#     function: perfpulse.probes.swarp:swarp_coadd
-#     schedule: "0 */6 * * *"
-#     timeout: 3600
-#     workload: true
-#     resources: {requests: {cpu: "8", memory: 16Gi}, limits: {memory: 16Gi}}
-#     env: {SWARP_DATA: /arc/home/<probe user>/perfpulse/swarp, SWARP_THREADS: "8"}

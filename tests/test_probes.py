@@ -240,7 +240,7 @@ def test_arc_usage_reads_rstats_and_statvfs(tmp_path, monkeypatch):
     stats = {"home": (10, 2), "projects": (300, 40)}
     monkeypatch.setattr(
         storage,
-        "_rstat",
+        "_cephfs_rstat",
         lambda path, name: stats[path.name][0 if name.endswith("rbytes") else 1],
     )
     monkeypatch.setenv("ARC_ROOT", str(tmp_path))
@@ -276,8 +276,7 @@ def _builtin_probes():
                 yield name
 
 
-def test_no_probe_name_is_a_prefix_of_another():
-    """`arc` + `copy_seconds` and `arc_copy` + `seconds` would both write `arc_copy_seconds`."""
+def test_no_two_probes_can_write_the_same_series():
     names = sorted(_builtin_probes())
     assert len(names) == len(set(names)) == 7
     for a in names:

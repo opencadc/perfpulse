@@ -86,8 +86,7 @@ def arc_scratch_copy() -> dict[str, float]:
         shutil.rmtree(scratch, ignore_errors=True)
 
 
-def _rstat(path: Path, name: str) -> int:
-    """Read a CephFS recursive statistic (``ceph.dir.rbytes``, ``ceph.dir.rfiles``)."""
+def _cephfs_rstat(path: Path, name: str) -> int:
     return int(os.getxattr(path, name))
 
 
@@ -104,6 +103,6 @@ def arc_usage() -> dict[str, float]:
         "used_ratio": used / capacity if capacity else 0.0,
     }
     for area in ("home", "projects"):
-        values[f"{area}_bytes"] = _rstat(root / area, "ceph.dir.rbytes")
-        values[f"{area}_files"] = _rstat(root / area, "ceph.dir.rfiles")
+        values[f"{area}_bytes"] = _cephfs_rstat(root / area, "ceph.dir.rbytes")
+        values[f"{area}_files"] = _cephfs_rstat(root / area, "ceph.dir.rfiles")
     return values

@@ -1,6 +1,3 @@
-# Probes from other repositories: FROM this image, COPY modules into /probes (on PYTHONPATH).
-# The image has no pip; bring uv to add packages.
-# Base images match science-platform/metrics.
 FROM ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f AS uv
 
 FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a AS python
@@ -23,7 +20,8 @@ COPY src ./src
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-editable
 
-# The test stage puts the dev group beside the venv, so the venv that ships is the one tested.
+FROM builder AS test-deps
+
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv export --frozen --only-group dev --no-emit-project --no-hashes --output-file /tmp/dev.txt \
     && uv pip install --python /opt/venv/bin/python --target /opt/test --requirement /tmp/dev.txt
@@ -35,17 +33,16 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PATH="/opt/venv/bin:$PATH" \
     PYTHONPATH=/probes
 
-# Debian packages come from one snapshot.debian.org date, so a build is reproducible and a Debian
-# fix is a one-line change; the nightly refresh moves the date. A snapshot's Release files expire
-# within days, hence no expiry check. SWarp and cfitsio's imcopy are for perfpulse.probes.swarp.
-# pip goes: nothing installs at runtime, and its vendored packages carry their own CVEs.
+RUN python -m pip uninstall --yes pip \
+    && rm -rf /usr/local/lib/python3*/ensurepip
+
+# renovate: datasource=custom.debian-snapshot depName=debian-security versioning=regex:^(?<major>\d{8})T(?<minor>\d{6})Z$
 ARG DEBIAN_SNAPSHOT=20261229T000000Z
+# A snapshot's Release files expire within days, hence no expiry check.
 RUN apt-get update --snapshot "$DEBIAN_SNAPSHOT" -o Acquire::Check-Valid-Until=false \
     && apt-get dist-upgrade --yes --snapshot "$DEBIAN_SNAPSHOT" \
     && apt-get install --yes --no-install-recommends --snapshot "$DEBIAN_SNAPSHOT" swarp libcfitsio-bin \
     && rm -rf /var/lib/apt/lists/* \
-    && python -m pip uninstall --yes pip \
-    && rm -rf /usr/local/lib/python3*/ensurepip \
     && groupadd --system --gid 65532 perfpulse \
     && useradd --system --uid 65532 --gid perfpulse --home-dir /nonexistent --shell /usr/sbin/nologin perfpulse \
     && mkdir /probes
@@ -58,7 +55,7 @@ ENTRYPOINT ["perfpulse"]
 
 FROM runtime AS test
 
-COPY --from=builder /opt/test /opt/test
+COPY --from=test-deps /opt/test /opt/test
 WORKDIR /tmp/work
 COPY pyproject.toml ./
 COPY tests ./tests

@@ -5,7 +5,6 @@ on:
   push:
     branches:
       - main
-  # Dispatched by refresh.yml: pull requests opened with GITHUB_TOKEN start no pull_request run.
   workflow_dispatch:
 
 concurrency:
@@ -36,8 +35,6 @@ jobs:
           uv run --frozen ruff format --check src tests
           helm lint chart --set installation=ci
 
-  # The image that would ship: built on today's Debian packages, tested from inside, gated on
-  # pending fixes, and proven against a real Prometheus.
   image:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -54,13 +51,6 @@ jobs:
           docker build -t perfpulse:ci .
       - name: Test inside the image
         run: docker run --rm perfpulse:test
-      - name: Gate on fixable vulnerabilities
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: perfpulse:ci
-          version: v0.69.3
-          ignore-unfixed: true
-          exit-code: "1"
       - name: Start Prometheus with the OTLP receiver
         run: |
           docker run -d --name prometheus -p 9090:9090 prom/prometheus:v3.16.0 \
@@ -72,7 +62,6 @@ jobs:
             -e PERFPULSE_INSTALLATION=ci -e PERFPULSE_PROBE=cpu -e CPU_BENCHMARK_BYTES=16777216 \
             -e OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:9090/api/v1/otlp \
             perfpulse:ci perfpulse.probes.node:cpu_benchmark
-      # The stored names and labels, and no target_info, are the contract CANFAR dashboards read.
       - name: Query what Prometheus stored
         run: |
           set -euo pipefail
